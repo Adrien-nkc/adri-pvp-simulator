@@ -1,0 +1,464 @@
+import { getWhipBox, getWhipPhase, type Engine } from './engine';
+import { CONFIG } from './config';
+import { TILE, type BloodParticle, type EnemyState, type PlayerState, type PropState } from './types';
+
+export interface RenderImages {
+  player: HTMLImageElement;
+  floor: HTMLImageElement;
+  border: HTMLImageElement;
+  caveman: HTMLImageElement;
+  items: HTMLImageElement;
+  blood: HTMLImageElement;
+  bg: HTMLImageElement;
+}
+
+const WALK_FRAMES = 8; // frames 2-9
+const STAND_FRAME = 0; // frame 1 (zero-based)
+
+function frameIndex(p: PlayerState): number {
+  const fps = CONFIG.player.walkAnimFps;
+  // Official ENT_TYPE_CHAR key 19: 6-frame hand/arm whip swing (row 4, cols 0-5).
+  if (p.whipT > 0) {
+    const prog = Math.max(0, Math.min(0.999, 1 - p.whipT / CONFIG.whip.duration));
+    const cells = CONFIG.playerWhipCells;
+    const cell = cells[Math.floor(prog * cells.length)];
+    return cell[1] * 16 + cell[0];
+  }
+  // Stunned dummy lies like a corpse: one still frame on the floor, one in the air.
+  if (p.stunT > 0) {
+    const cell = p.onGround ? CONFIG.dummyCorpseGroundCell : CONFIG.dummyCorpseAirCell;
+    return cell[1] * 16 + cell[0];
+  }
+  if (p.hanging) {
+    return 56 + Math.floor(p.animT * fps) % 4; // frames 57-60
+  }
+  if (!p.onGround) {
+    if (p.vy < 0) return 144 + Math.floor(p.animT * fps) % 3; // frames 145-147
+    return 148 + Math.floor(p.animT * fps) % 4; // frames 149-152
+  }
+  if (p.crouching) {
+    if (Math.abs(p.vx) > 0) {
+      return 21 + Math.floor(p.animT * CONFIG.player.crawlAnimFps) % 7; // frames 22-28
+    }
+    return 18; // ducked frame 19
+  }
+  if (p.lookUp) {
+    const f = Math.min(
+      Math.floor(p.lookUpT * CONFIG.player.lookUpAnimFps),
+      CONFIG.player.lookUpFrameCount - 1,
+    );
+    return CONFIG.player.lookUpStartFrame + f; // frames 129-132, holds 132
+  }
+  if (Math.abs(p.vx) > 0) {
+    return 1 + Math.floor(p.animT * fps) % WALK_FRAMES; // frames 2-9
+  }
+  // Official "Hold" pose while carrying and standing still. Walk, jump, fall
+  // and crouch keep their normal frames — the sheet has no hold variants.
+  if (p.held) {
+    return CONFIG.player.holdFrame;
+  }
+  return STAND_FRAME;
+}
+
+// Render interpolation: alpha in [0,1) blends prev->current physics positions.
+// Never write the result back — physics state stays untouched.
+function ix(x: number, prevX: number, alpha: number): number {
+  return prevX + (x - prevX) * alpha;
+}
+
+function drawWhip(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  p: PlayerState,
+  alpha: number,
+) {
+  const phase = getWhipPhase(p);
+  const box = getWhipBox(p, alpha);
+  if (phase === 'none' || !box) return;
+
+  ctx.save();
+  const cx = box.x + box.w / 2;
+  const flipX = phase === 'back' ? -p.facing : p.facing;
+  if (flipX < 0) {
+    ctx.translate(cx, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-cx, 0);
+  }
+  if (img.naturalWidth > 0) {
+    const fs = img.naturalWidth / 16;
+    const elapsed = CONFIG.whip.duration - p.whipT;
+    let col: number;
+    if (phase === 'back') {
+      const prog = Math.max(0, Math.min(0.999, elapsed / CONFIG.whip.backDuration));
+      const cols = CONFIG.whipLashBackCols;
+      col = cols[Math.floor(prog * cols.length)];
+    } else {
+      const fwdDur = CONFIG.whip.duration - CONFIG.whip.backDuration;
+      const prog = Math.max(0, Math.min(0.999, (elapsed - CONFIG.whip.backDuration) / fwdDur));
+      const cols = CONFIG.whipLashFwdCols;
+      col = cols[Math.floor(prog * cols.length)];
+    }
+    ctx.drawImage(
+      img,
+      col * fs, CONFIG.whipLashRow * fs, fs, fs,
+      box.x, box.y, box.w, box.h,
+    );
+  } else {
+    ctx.fillStyle = phase === 'back' ? 'rgba(255, 220, 120, 0.7)' : 'rgba(255, 240, 180, 0.85)';
+    ctx.fillRect(box.x, box.y, box.w, box.h);
+  }
+  ctx.restore();
+}
+
+function drawStunBirds(
+  ctx: CanvasRenderingContext2D,
+  charImg: HTMLImageElement,
+  cx: number,
+  topY: number,
+  nowSec: number,
+) {
+  if (charImg.naturalWidth <= 0) return;
+  const fs = charImg.naturalWidth / 16;
+  const col = Math.floor(nowSec * CONFIG.stunBirdsFps) % CONFIG.stunBirdsFrames;
+  const bw = TILE * 0.9;
+  ctx.drawImage(
+    charImg,
+    col * fs, CONFIG.stunBirdsRow * fs, fs, fs,
+    cx - bw / 2, topY - bw * 0.75, bw, bw,
+  );
+}
+
+function drawProp(ctx: CanvasRenderingContext2D, itemsImg: HTMLImageElement, prop: PropState, alpha: number, visualSizePx?: number) {
+  if (!prop.alive) return;
+  const px = ix(prop.x, prop.prevX, alpha);
+  const py = ix(prop.y, prop.prevY, alpha);
+  const boxSize = visualSizePx ?? prop.h;
+  const top = py - boxSize;
+  if (itemsImg.naturalWidth > 0) {
+    const cs = CONFIG.itemsCellPx;
+    const item =
+      prop.kind === 'pot' ? CONFIG.potItem :
+      prop.kind === 'crate' ? CONFIG.crateItem :
+      CONFIG.rockItem;
+    // Draw the full uncropped 128x128 cell scaled so the visible opaque height matches prop.h,
+    // shifted down by its bottom transparent padding so the sprite stands flush on the floor.
+    const scale = boxSize / item.opaqueH;
+    const drawSize = cs * scale;
+    const cx = px + prop.w / 2;
+    const dx = cx - drawSize / 2;
+    const dy = py - (cs - item.bottomPadPx) * scale;
+    ctx.drawImage(
+      itemsImg,
+      item.cell[0] * cs, item.cell[1] * cs, cs, cs,
+      dx, dy, drawSize, drawSize,
+    );
+  } else {
+    ctx.fillStyle =
+      prop.kind === 'pot' ? '#c96f3b' :
+      prop.kind === 'crate' ? '#a6753d' :
+      '#8e949e';
+    ctx.fillRect(px + (prop.w - boxSize) / 2, top, boxSize, boxSize);
+    ctx.strokeStyle = '#1b1b1b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(px + (prop.w - boxSize) / 2, top, boxSize, boxSize);
+  }
+}
+
+function drawEnemy(
+  ctx: CanvasRenderingContext2D,
+  cavemanImg: HTMLImageElement,
+  charImg: HTMLImageElement,
+  e: EnemyState,
+  nowSec: number,
+  alpha: number,
+) {
+  const ex = ix(e.x, e.prevX, alpha);
+  const ey = ix(e.y, e.prevY, alpha);
+  const top = ey - e.h;
+  const cx = ex + e.w / 2;
+  if (cavemanImg.naturalWidth > 0) {
+    const cs = CONFIG.cavemanCellPx;
+    let cell: readonly [number, number];
+    if (!e.alive || e.stunT > 0) {
+      // Stunned caveman looks exactly like the corpse: same frame, same position.
+      if (!e.onGround) {
+        const frames = CONFIG.cavemanTumbleCells;
+        cell = frames[Math.floor(e.animT * CONFIG.cavemanTumbleFps) % frames.length];
+      } else {
+        cell = CONFIG.cavemanCorpseCell;
+      }
+    } else if (e.charging) {
+      const frames = CONFIG.cavemanChargeCells;
+      cell = frames[Math.floor(e.animT * CONFIG.cavemanChargeFps) % frames.length];
+    } else if (Math.abs(e.vx) > 0) {
+      const frames = CONFIG.cavemanWalkCells;
+      cell = frames[Math.floor(e.animT * CONFIG.cavemanWalkFps) % frames.length];
+    } else {
+      cell = CONFIG.cavemanIdleCell;
+    }
+    const box = TILE * CONFIG.cavemanBoxTiles;
+    ctx.save();
+    if (e.facing < 0) {
+      ctx.translate(cx, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-cx, 0);
+    }
+    ctx.drawImage(
+      cavemanImg,
+      cell[0] * cs, cell[1] * cs, cs, cs,
+      cx - box / 2, ey - box, box, box,
+    );
+    ctx.restore();
+  } else {
+    ctx.fillStyle = !e.alive ? '#5c2a24' : e.stunT > 0 ? '#e8c547' : '#b84a39';
+    ctx.fillRect(ex, top, e.w, e.h);
+    ctx.strokeStyle = '#1b1b1b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ex, top, e.w, e.h);
+  }
+  if (e.alive && e.stunT > 0) {
+    drawStunBirds(ctx, charImg, cx, top, nowSec);
+  }
+}
+
+function drawBlood(
+  ctx: CanvasRenderingContext2D,
+  bloodImg: HTMLImageElement,
+  particles: readonly BloodParticle[],
+  alpha: number,
+) {
+  if (particles.length === 0) return;
+  const cs = CONFIG.blood.cellPx;
+  const cell = CONFIG.blood.cell;
+  for (const b of particles) {
+    const alphaFade = Math.max(0, Math.min(1, b.life / CONFIG.blood.fadeTime));
+    const bx = ix(b.x, b.prevX, alpha);
+    const by = ix(b.y, b.prevY, alpha);
+    ctx.save();
+    ctx.globalAlpha = alphaFade;
+    if (bloodImg.naturalWidth > 0) {
+      ctx.drawImage(
+        bloodImg,
+        cell[0] * cs, cell[1] * cs, cs, cs,
+        bx - b.size / 2, by - b.size / 2, b.size, b.size,
+      );
+    } else {
+      ctx.fillStyle = '#c81d25';
+      ctx.fillRect(bx - b.size / 2, by - b.size / 2, b.size, b.size);
+    }
+    ctx.restore();
+  }
+}
+
+function drawPlayer(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  p: PlayerState,
+  nowSec: number,
+  alpha: number,
+) {
+  const px = ix(p.x, p.prevX, alpha);
+  const py = ix(p.y, p.prevY, alpha);
+  const box = TILE * CONFIG.player.spriteBoxTiles;
+  const cx = px + p.w / 2;
+  const dx = cx - box / 2;
+  const dy = py - box;
+
+  ctx.save();
+  if (p.facing < 0) {
+    ctx.translate(cx, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-cx, 0);
+  }
+  if (img.naturalWidth > 0) {
+    const fs = img.naturalWidth / 16;
+    let col: number;
+    let row: number;
+    if (!p.alive) {
+      // One still frame while lying on the floor, one still frame while airborne.
+      const deadCell = p.onGround ? CONFIG.dummyCorpseGroundCell : CONFIG.dummyCorpseAirCell;
+      col = deadCell[0];
+      row = deadCell[1];
+    } else {
+      const idx = frameIndex(p);
+      col = idx % 16;
+      row = Math.floor(idx / 16);
+    }
+    ctx.drawImage(img, col * fs, row * fs, fs, fs, dx, dy, box, box);
+  } else {
+    ctx.fillStyle = p.alive ? '#e84545' : '#6e2323';
+    ctx.fillRect(dx, dy, box, box);
+  }
+  ctx.restore();
+  if (p.alive && p.stunT > 0) {
+    drawStunBirds(ctx, img, cx, py - p.h, nowSec);
+  }
+  if (p.alive) drawWhip(ctx, img, p, alpha);
+}
+
+export function renderScene(
+  ctx: CanvasRenderingContext2D,
+  engine: Engine,
+  images: RenderImages,
+  cw: number,
+  ch: number,
+  dpr: number,
+  nowSec = 0,
+  alpha = 1, // render-interpolation factor; 1 = latest physics state
+) {
+  const a = Math.max(0, Math.min(1, alpha));
+  const camX = ix(engine.camX, engine.prevCamX, a);
+  const camY = ix(engine.camY, engine.prevCamY, a);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, cw, ch);
+
+  const scale = Math.min(cw / engine.viewW, ch / engine.viewH);
+  const viewScreenW = engine.viewW * scale;
+  const viewScreenH = engine.viewH * scale;
+  const ox = (cw - viewScreenW) / 2;
+  const oy = (ch - viewScreenH) / 2;
+
+  // Clip strictly to the 16:9 viewport so background/overlays never bleed into letterbox/pillarbox bars.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(ox, oy, viewScreenW, viewScreenH);
+  ctx.clip();
+  ctx.translate(ox, oy);
+  ctx.scale(scale, scale);
+  ctx.translate(-camX, -camY);
+
+  // background: bg_cave tiled
+  if (images.bg.naturalWidth > 0) {
+    const bg = CONFIG.bgTilePx;
+    const x0 = Math.floor(camX / bg) * bg;
+    const y0 = Math.floor(camY / bg) * bg;
+    for (let y = y0; y < camY + engine.viewH; y += bg) {
+      for (let x = x0; x < camX + engine.viewW; x += bg) {
+        ctx.drawImage(images.bg, x, y, bg, bg);
+      }
+    }
+  }
+
+  // tiles: pass 1 = inner fill (border_main for perimeter walls, floor_cave for interior),
+  //        pass 2 = edge trim overlays centered on exposed boundaries.
+  const { w, h, solid } = engine.level;
+  const isSolid = (tx: number, ty: number) =>
+    tx >= 0 && ty >= 0 && tx < w && ty < h && solid[tx + ty * w] === 1;
+  const isBorderTile = (tx: number, ty: number) =>
+    tx === 0 || ty === 0 || tx === w - 1 || ty === h - 1;
+  const hasBorder = images.border.naturalWidth > 0;
+  if (images.floor.naturalWidth > 0) {
+    const cs = CONFIG.floorCellPx;
+    const bcs = CONFIG.borderCellPx;
+    const half = TILE / 2;
+    const inner = CONFIG.tileInnerCell;
+    const top = CONFIG.tileSurfaceCell;
+    const bottom = CONFIG.tileBottomCell;
+    const side = CONFIG.tileEdgeCell;
+
+    for (let ty = 0; ty < h; ty++) {
+      for (let tx = 0; tx < w; tx++) {
+        if (!solid[tx + ty * w]) continue;
+        if (hasBorder && isBorderTile(tx, ty)) {
+          const b = CONFIG.borderInnerCell;
+          ctx.drawImage(
+            images.border,
+            b[0] * bcs, b[1] * bcs, bcs, bcs,
+            tx * TILE, ty * TILE, TILE, TILE,
+          );
+        } else {
+          ctx.drawImage(
+            images.floor,
+            inner[0] * cs, inner[1] * cs, cs, cs,
+            tx * TILE, ty * TILE, TILE, TILE,
+          );
+        }
+      }
+    }
+
+    for (let ty = 0; ty < h; ty++) {
+      for (let tx = 0; tx < w; tx++) {
+        if (!solid[tx + ty * w]) continue;
+        const px = tx * TILE;
+        const py = ty * TILE;
+        const useBorder = hasBorder && isBorderTile(tx, ty);
+        const sheet = useBorder ? images.border : images.floor;
+        const sc = useBorder ? bcs : cs;
+        const tCell = useBorder ? CONFIG.borderTopCell : top;
+        const bCell = useBorder ? CONFIG.borderBottomCell : bottom;
+        const sCell = useBorder ? CONFIG.borderEdgeCell : side;
+
+        if (!isSolid(tx, ty - 1)) {
+          ctx.drawImage(
+            sheet,
+            tCell[0] * sc, tCell[1] * sc, sc, sc,
+            px, py - half, TILE, TILE,
+          );
+        }
+        if (!isSolid(tx, ty + 1)) {
+          ctx.drawImage(
+            sheet,
+            bCell[0] * sc, bCell[1] * sc, sc, sc,
+            px, py + half, TILE, TILE,
+          );
+        }
+        if (!isSolid(tx + 1, ty)) {
+          ctx.drawImage(
+            sheet,
+            sCell[0] * sc, sCell[1] * sc, sc, sc,
+            px + half, py, TILE, TILE,
+          );
+        }
+        if (!isSolid(tx - 1, ty)) {
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(-1, 1);
+          ctx.drawImage(
+            sheet,
+            sCell[0] * sc, sCell[1] * sc, sc, sc,
+            -half, 0, TILE, TILE,
+          );
+          ctx.restore();
+        }
+      }
+    }
+  } else {
+    ctx.fillStyle = '#4a5160';
+    for (let ty = 0; ty < h; ty++) {
+      for (let tx = 0; tx < w; tx++) {
+        if (solid[tx + ty * w]) {
+          ctx.fillRect(tx * TILE, ty * TILE, TILE, TILE);
+        }
+      }
+    }
+  }
+
+  // Held entities are skipped here and drawn on top of their carrier below.
+  const heldSet = new Set(
+    engine.players.map(p => p.held).filter((h): h is NonNullable<typeof h> => h !== null),
+  );
+  for (const prop of engine.props) {
+    if (!heldSet.has(prop)) drawProp(ctx, images.items, prop, a);
+  }
+  for (const e of engine.enemies) {
+    if (!heldSet.has(e)) drawEnemy(ctx, images.caveman, images.player, e, nowSec, a);
+  }
+  for (const p of engine.players) drawPlayer(ctx, images.player, p, nowSec, a);
+  for (const p of engine.players) {
+    const held = p.held;
+    if (!held) continue;
+    if ('human' in held) drawPlayer(ctx, images.player, held, nowSec, a);
+    else if ('charging' in held) drawEnemy(ctx, images.caveman, images.player, held, nowSec, a);
+    else drawProp(
+      ctx,
+      images.items,
+      held,
+      a,
+      held.kind === 'rock' ? CONFIG.carry.rockHeldSizeOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE : undefined,
+    );
+  }
+  drawBlood(ctx, images.blood, engine.blood, a);
+  engine.drawDebugFlightTrace(ctx);
+  ctx.restore();
+}
