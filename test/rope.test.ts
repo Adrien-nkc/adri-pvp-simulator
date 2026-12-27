@@ -420,12 +420,12 @@ test('normal jumping can grab, rope jumping preserves launch and Space release c
   game.setKey('Space', true);
   tick();
   assert.equal(p.onRope, null);
-  near(p.vy / unit, -.18031);
+  near(p.vy / unit, -.1803);
   near(p.y, y);
   game.setKey('Space', false);
   tick();
   assert.equal(p.onRope, null);
-  near(p.vy / unit, -.17031 * CONFIG.player.jumpCutPerFrame);
+  near(p.vy / unit, -.1703 * CONFIG.player.jumpCutPerFrame);
   tick(12);
   assert.equal(p.onRope, game.ropes[0].id);
   assert.ok(p.y < y);

@@ -3,6 +3,7 @@ import { stepFixed, FIXED_DT, type Engine } from '../game/engine';
 import { CONFIG } from '../game/config';
 import { renderScene } from '../game/render';
 import { SoundPlayer } from '../game/sound';
+import { MusicPlayer } from '../game/music';
 
 const SPRITE_URL = '/textures/characters/char_cyan.png';
 
@@ -25,6 +26,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       bg: new Image(),
       fxExplosion: new Image(),
       rubble: new Image(),
+      hud: new Image(),
     };
     images.player.src = SPRITE_URL;
     images.floor.src = CONFIG.floorSheetUrl;
@@ -35,7 +37,9 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     images.bg.src = CONFIG.bgUrl;
     images.fxExplosion.src = CONFIG.bomb.explosionSheetUrl;
     images.rubble.src = CONFIG.explosionEffects.rubbleSheetUrl;
+    images.hud.src = CONFIG.hud.sheetUrl;
     const sound = new SoundPlayer();
+    const music = new MusicPlayer();
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const resize = () => {
@@ -46,8 +50,12 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     window.addEventListener('resize', resize);
 
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
-      if (down && e.code === 'KeyR') {
+      if (down && e.code === 'KeyR' && !e.repeat) {
         onReset();
+        return;
+      }
+      if (down && e.code === 'KeyM' && !e.repeat) {
+        music.toggle();
         return;
       }
       engine.setKey(e.code, down);

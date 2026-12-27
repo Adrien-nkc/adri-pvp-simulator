@@ -106,12 +106,12 @@ for (const kind of ['dummy', 'rock', 'caveman'] as const) {
     tick();
     tick();
     close(p.vx / unit, .145);
-    close(-p.vy / unit, .17031);
+    close(-p.vy / unit, .1703);
     press('KeyJ');
     assert.equal(p.held, null);
     tick();
     close(item.vx / unit, kind === 'dummy' ? .23 : kind === 'rock' ? .375 : .3175);
-    close(-item.vy / unit, kind === 'dummy' ? .11 : kind === 'rock' ? .28031 : .25031);
+    close(-item.vy / unit, kind === 'dummy' ? .11 : kind === 'rock' ? .2803 : .2503);
   });
 }
 

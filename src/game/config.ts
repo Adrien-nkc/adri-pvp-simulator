@@ -69,10 +69,10 @@ export const CONFIG = {
   viewTilesX: 20,
   viewTilesY: 11.25,
 
-  // Look up/down: pan starts after lookDelay, glides lookPanTiles over lookPanTime.
+  // Look up/down: pan starts after lookDelay, eases in over lookPanTime (both directions).
   lookDelay: 0.5, // sec
   lookPanTiles: 3.5,
-  lookPanTime: 0.3, // sec for the full glide, both directions
+  lookPanTime: 0.2, // sec for the full ease-in pan (50% faster than 0.3s)
 
   // Test room, bigger than the view so camera edges can be tested.
   levelTilesX: 64,
@@ -147,6 +147,32 @@ export const CONFIG = {
   potItem: { cell: [3, 1] as const, opaqueH: 72, bottomPadPx: 28 },
   crateItem: { cell: [2, 0] as const, opaqueH: 88, bottomPadPx: 18 },
   rockItem: { cell: [0, 1] as const, opaqueH: 38, bottomPadPx: 46 },
+  // Existing crate loot items only (preserving exact relative weights from the full table).
+  // Missing (not implemented in game yet): Parachute, Compass, Machete, Paste, Spring Shoes,
+  // Spike Shoes, Boomerang, Web Gun, Camera, Pitcher's Mitt, Climbing Gloves, Spectacles,
+  // Shotgun, Mattock, Teleporter, Crossbow, Freeze Ray, Cape, Powerpack, Jetpack, Plasma Cannon.
+  crate: {
+    loot: [
+      { kind: 'bombBag' as const, weight: 34.06, cell: [0, 2] as const, bombs: 3, ropes: 0 },
+      { kind: 'ropePile' as const, weight: 34.06, cell: [0, 6] as const, bombs: 0, ropes: 3 },
+      { kind: 'bombBox' as const, weight: 2.04, cell: [1, 2] as const, bombs: 12, ropes: 0 },
+    ] as const,
+    openHeld: {
+      forwardTiles: 0.42,
+      upTiles: 0.04,
+      vxOptions: [0.02, 0.03] as const, // tiles/frame forward
+      vy: 0.10, // tiles/frame up
+    },
+    openWhip: {
+      delayFrames: 12, // frames after whip press
+      vxMin: -0.05,
+      vxMax: 0.05,
+      vxStep: 0.01,
+      vy: 0.10, // tiles/frame up
+    },
+    pickupSizeTiles: 0.6,
+    pickupSpriteTiles: 1.0,
+  },
   stunBirdsRow: 13,
   stunBirdsFrames: 12,
   stunBirdsFps: 12,
@@ -168,10 +194,35 @@ export const CONFIG = {
   bgUrl: '/textures/world/bg_cave.png',
   bgTilePx: 512, // world px per background repeat (seamless 512x512; ~2.5x1.4 repeats in view)
 
+  // Player-1 HUD. All boxes are CSS px relative to origin (originX, originY)
+  // at the canvas top-left, multiplied by scale. Icon cells are pixel rects in
+  // the 32px-chunk hud.png atlas (modlunky2 hud.rs chunk map); each sprite is
+  // alpha-cropped, then fitted inside its box (aspect kept, centred, bottom-aligned).
+  hud: {
+    sheetUrl: '/textures/ui/hud.png',
+    scale: 1,
+    originX: 16,
+    originY: 12,
+    tint: '#4b7a9c',
+    heartCell: [0, 192, 64, 256] as const,   // hud_heart chunk (0,6)-(2,8)
+    bombCell: [128, 64, 192, 128] as const,  // hud_bomb chunk (4,2)-(6,4)
+    ropeCell: [192, 64, 256, 128] as const,  // hud_rope chunk (6,2)-(8,4)
+    heartBox: [0, 0, 62, 54] as const,
+    healthText: { x: 50, y: 30, h: 26 } as const,
+    bombBox: [100, 16, 35, 38] as const,
+    bombText: { x: 128, y: 37, h: 17 } as const,
+    ropeBox: [155, 18, 48, 36] as const,
+    ropeText: { x: 200, y: 37, h: 17 } as const,
+    iconAlpha: 0.85,
+    textColor: '#d6d6d6',
+    outlineColor: '#222222',
+    outlinePx: 2,
+  },
+
   // Official extracted WAV effects copied into public/sounds/.
   sounds: {
-    whip: '/sounds/whip01a.wav',
-    whipHit: '/sounds/whip_snap.wav',
+    whip: '/sounds/whip01b.wav',
+    whipHit: '/sounds/whip02b.wav',
     potBreak: '/sounds/destructible_ceramic01.wav',
     crateBreak: '/sounds/crate_break_01.wav',
     rockPush: '/sounds/collision_rock_hard_01.wav',
@@ -193,11 +244,39 @@ export const CONFIG = {
     pickupCrate: '/sounds/pick_up_crate.wav',
     pickupBomb: '/sounds/pick_up_bomb.wav',
     pickupBody: '/sounds/pick_up_body.wav',
+    ropeThrow: [
+      '/sounds/rope_toss_01.wav',
+      '/sounds/rope_toss_02.wav',
+      '/sounds/rope_toss_03.wav',
+      '/sounds/rope_toss_04.wav',
+    ],
+    ropeAttach: [
+      '/sounds/rope_attach.wav',
+      '/sounds/rope_attach01.wav',
+      '/sounds/rope_attach02.wav',
+      '/sounds/rope_attach03.wav',
+      '/sounds/rope_attach04.wav',
+      '/sounds/rope_attach05.wav',
+      '/sounds/rope_attach06.wav',
+      '/sounds/rope_attach07.wav',
+      '/sounds/rope_attach08.wav',
+      '/sounds/rope_attach09.wav',
+    ],
+    bodyHit: [
+      '/sounds/body_thud01.wav',
+      '/sounds/body_thud02.wav',
+      '/sounds/body_thud03.wav',
+      '/sounds/body_thud04.wav',
+      '/sounds/body_thud05.wav',
+      '/sounds/body_thud06.wav',
+      '/sounds/body_thud07.wav',
+      '/sounds/body_thud08.wav',
+    ],
   },
 
   player: {
-    widthTiles: 0.55, // hitbox width (Spelunky 2 trace)
-    heightTiles: 0.7, // hitbox height, bottom on the floor (Spelunky 2 trace)
+    widthTiles: 0.56, // 2 * half-width 0.28 (measured)
+    heightTiles: 0.7, // 2 * half-height 0.35 (measured)
     crouchHeightTiles: 0.5, // estimate
     walkSpeed: 4.35, // tiles/sec (estimate)
     runSpeed: 8.7, // tiles/sec (estimate)
@@ -209,12 +288,23 @@ export const CONFIG = {
     lookUpStartFrame: 128, // sheet frame index of looking_up_1 (row 8, col 0)
     lookUpFrameCount: 4,
     crawlAnimFps: 8, // crawl cycle frames 22-28 (estimate)
-    // Official ENT_TYPE_CHAR jump = 0.18 tiles per 1/60 s frame (entities.json).
-    jumpVelocityTilesPerFrame: 0.18031,
-    ledgeJumpVelocityTilesPerFrame: 0.16, // Overlunky-measured hang jump launch
+    // Official ENT_TYPE_CHAR jump = 0.1803 tiles per 1/60 s frame.
+    jumpVelocityTilesPerFrame: 0.1803,
+    ledgeJumpVelocityTilesPerFrame: 0.1603, // Overlunky-measured hang jump launch
     ledgeHangDepthTiles: 0.7, // Overlunky-measured hang position below ledge top
     jumpCutPerFrame: 0.8, // vy multiplier each airborne rising frame without Space held
-    spriteBoxTiles: 1.3, // sprite drawn this many tiles tall, feet anchored (estimate)
+    maxFallSpeedTilesPerFrame: 0.4, // player terminal velocity (24 tiles/sec)
+    coyoteFrames: 4, // airborne frames after walk-off where jump is still accepted
+    walkOffHoldFrames: 4, // first airborne frames after walk-off held at -walkOffVy
+    walkOffVyTilesPerFrame: 0.01, // downward speed during walk-off hold
+    jumpBufferFrames: 2, // frames before landing where a held press still triggers jump
+    fallDamage: [
+      { minTiles: 32, damage: 99, stunFrames: 0, bounceVy: 0 },
+      { minTiles: 24, damage: 4, stunFrames: 100, bounceVy: 0.25 },
+      { minTiles: 16, damage: 2, stunFrames: 100, bounceVy: 0.18 },
+      { minTiles: 8, damage: 1, stunFrames: 100, bounceVy: 0.10 },
+    ] as const,
+    spriteBoxTiles: 1.25, // 1.25 x 1.25 sprite centered on player center (0.55 above feet)
     holdFrame: 43, // official "Hold" pose — char_cyan.png 'holding' tile (row 2, col 11); entities.json key 1
   },
 
@@ -238,9 +328,22 @@ export const CONFIG = {
     climbRow: 7, climbFrames: 10, climbFps: 15, restColumn: 0,
   },
 
+  // Measured center-to-center held offsets (+y up, x mirrored by facing) and hitboxes.
+  // Player center origin is actorCenterAboveFeetTiles (0.55) above feet.
+  // Unlisted items (bomb, dummy) keep their existing behaviour until specified.
+  itemMetrics: {
+    crate:   { halfW: 0.40, halfH: 0.40,  centerOffsetY: -0.04,  spriteTiles: 1.25, holdX: 0.40, holdY: -0.050, holdYCrouch: -0.109 },
+    pot:     { halfW: 0.20, halfH: 0.325, centerOffsetY: -0.025, spriteTiles: 1.25, holdX: 0.35, holdY: -0.150, holdYCrouch: -0.199 },
+    idol:    { halfW: 0.23, halfH: 0.39,  centerOffsetY: -0.05,  spriteTiles: 1.25, holdX: 0.40, holdY: -0.050, holdYCrouch: -0.109 },
+    skull:   { halfW: 0.25, halfH: 0.225, centerOffsetY:  0.025, spriteTiles: 1.05, holdX: 0.35, holdY: -0.250, holdYCrouch: -0.349 },
+    shotgun: { halfW: 0.40, halfH: 0.18,  centerOffsetY: -0.01,  spriteTiles: 1.25, holdX: 0.35, holdY: -0.250, holdYCrouch: -0.359 },
+    rock:    { halfW: 0.16, halfH: 0.14,  centerOffsetY: -0.02,  spriteTiles: 1.25, holdX: 0.25, holdY: -0.250, holdYCrouch: -0.389 },
+    caveman: { halfW: 0.35, halfH: 0.425, centerOffsetY: -0.125, spriteTiles: 1.25, holdX: 0.25, holdY:  0.000, holdYCrouch:  0.000 },
+  },
+  actorCenterAboveFeetTiles,
+
   // Carry / pick up & put down (S + J while crouching).
-  // Anchors are the held entity's bottom-center, in tiles relative to the
-  // player's centre-x and feet-y. Body = characters (caveman, dummy); item = props.
+  // Legacy anchors below are still used only for unlisted items (bomb, dummy).
   carry: {
     bodyFwdTiles: 0.3,    // held body bottom-center in front of player centre
     bodyLiftTiles: 0.02,  // held body bottom just above the feet
@@ -289,6 +392,7 @@ export const CONFIG = {
       crouch: { vx: 0.15, vy: -0.075, lowerByTiles: 0.25 },
     },
     fuseSeconds: 151 / 60, // release is age zero, all nine fuse trials disappeared at age 151
+    startingCount: 4, // bomb inventory per player (editable; S2-style limited count)
     fuseExpiryEpsilonSeconds: 1e-12, // rounding guard for fixed-step countdown
     flashFastLastSeconds: 0.5,
     flashSlowIntervalSeconds: 0.25, // approved estimate
@@ -434,15 +538,16 @@ export const CONFIG = {
     damage: 1,
     cavemanHp: 3,
     dummyHp: 4,
-    cavemanWidthTiles: 0.7,  // hitbox width (Spelunky 2 trace)
-    cavemanHeightTiles: 0.87, // hitbox height (Spelunky 2 trace)
-    potSizeTiles: 0.65,      // estimate
-    crateSizeTiles: 0.85,    // estimate
-    rockSizeTiles: 0.45,     // estimate
+    cavemanWidthTiles: 0.7,  // 2 * half-width 0.35 (measured)
+    cavemanHeightTiles: 0.85, // 2 * half-height 0.425 (measured)
+    potSizeTiles: 0.65,      // legacy fallback (pot uses itemMetrics.pot)
+    crateSizeTiles: 0.80,    // 2 * half-width/height 0.40 (measured)
+    rockSizeTiles: 0.32,     // legacy fallback (rock uses itemMetrics.rock)
 
     duration: 0.25,        // sec total swing time (estimate)
     backDuration: 0.1,     // sec early back + above phase (estimate)
     cooldown: 0.08,        // sec recovery before next swing (estimate)
+    strikeSoundDelay: 0.03, // tiny delay between swing whoosh and strike sound
 
     // Hitboxes relative to player center X and feet Y, mirrored by facing (estimates).
     backBehindTiles: 1.05, // reach behind center

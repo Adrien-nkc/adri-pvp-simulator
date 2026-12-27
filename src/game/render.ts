@@ -13,6 +13,7 @@ export interface RenderImages {
   bg: HTMLImageElement;
   fxExplosion?: HTMLImageElement;
   rubble?: HTMLImageElement;
+  hud?: HTMLImageElement;
 }
 
 const WALK_FRAMES = 8; // frames 2-9
@@ -149,27 +150,20 @@ function drawProp(ctx: CanvasRenderingContext2D, itemsImg: HTMLImageElement, pro
       ? CONFIG.bomb.flashFastIntervalSeconds
       : CONFIG.bomb.flashSlowIntervalSeconds;
     const flashing = Math.floor(elapsed / interval) % 2 === 1;
-    // Normal/red cells share the same crop bounds; keep one stable anchor as fuse speed changes.
     const cellIndex = flashing ? 1 : 0;
     const cell = CONFIG.bomb.itemCells[cellIndex];
     const cs = CONFIG.itemsCellPx;
-    const cellScale = boxSize / cs;
-    const drawX = px + (prop.w - boxSize) / 2;
-    const drawY = top + CONFIG.bomb.itemBottomPadPx[cellIndex] * cellScale;
-    const visualCenterX = itemsImg.naturalWidth > 0
-      ? drawX + CONFIG.bomb.itemVisibleCenterPx[0] * cellScale
-      : px + prop.w / 2;
-    const visualCenterY = itemsImg.naturalWidth > 0
-      ? drawY + CONFIG.bomb.itemVisibleCenterPx[1] * cellScale
-      : py - boxSize * 0.4;
+    // Center the 1.25 x 1.25 sprite on the bomb center (0.20 tiles above floor at rest).
+    const itemCx = px + prop.w / 2;
+    const itemCy = py - prop.h / 2;
     ctx.save();
-    ctx.translate(visualCenterX, visualCenterY);
+    ctx.translate(itemCx, itemCy);
     ctx.rotate(prop.rotation ?? 0);
     if (itemsImg.naturalWidth > 0) {
       ctx.drawImage(
         itemsImg,
         cell[0] * cs, cell[1] * cs, cs, cs,
-        drawX - visualCenterX, drawY - visualCenterY,
+        -boxSize / 2, -boxSize / 2,
         boxSize, boxSize,
       );
     } else {
@@ -193,17 +187,18 @@ function drawProp(ctx: CanvasRenderingContext2D, itemsImg: HTMLImageElement, pro
       prop.kind === 'pot' ? CONFIG.potItem :
       prop.kind === 'crate' ? CONFIG.crateItem :
       CONFIG.rockItem;
-    // Draw the full uncropped 128x128 cell scaled so the visible opaque height matches prop.h,
-    // shifted down by its bottom transparent padding so the sprite stands flush on the floor.
-    const scale = boxSize / item.opaqueH;
-    const drawSize = cs * scale;
-    const cx = px + prop.w / 2;
-    const dx = cx - drawSize / 2;
-    const dy = py - (cs - item.bottomPadPx) * scale;
+    const metric =
+      prop.kind === 'pot' ? CONFIG.itemMetrics.pot :
+      prop.kind === 'crate' ? CONFIG.itemMetrics.crate :
+      CONFIG.itemMetrics.rock;
+    // Sprite is centered on the item center (1.25 x 1.25 tiles); hitbox offset does not move it.
+    const drawSize = visualSizePx ?? metric.spriteTiles * TILE;
+    const itemCx = px + prop.w / 2;
+    const itemCy = py - prop.h / 2 + metric.centerOffsetY * TILE;
     ctx.drawImage(
       itemsImg,
       item.cell[0] * cs, item.cell[1] * cs, cs, cs,
-      dx, dy, drawSize, drawSize,
+      itemCx - drawSize / 2, itemCy - drawSize / 2, drawSize, drawSize,
     );
   } else {
     ctx.fillStyle =
@@ -316,7 +311,9 @@ function drawEnemy(
   const ey = ix(e.y, e.prevY, alpha);
   const top = ey - e.h;
   const cx = ex + e.w / 2;
-  const box = visualSizePx ?? TILE * CONFIG.cavemanBoxTiles;
+  const metric = CONFIG.itemMetrics.caveman;
+  const itemCy = ey - e.h / 2 + metric.centerOffsetY * TILE;
+  const box = visualSizePx ?? metric.spriteTiles * TILE;
   if (cavemanImg.naturalWidth > 0) {
     const cs = CONFIG.cavemanCellPx;
     let cell: readonly [number, number];
@@ -346,7 +343,7 @@ function drawEnemy(
     ctx.drawImage(
       cavemanImg,
       cell[0] * cs, cell[1] * cs, cs, cs,
-      cx - box / 2, ey - box, box, box,
+      cx - box / 2, itemCy - box / 2, box, box,
     );
     ctx.restore();
   } else {
@@ -406,8 +403,10 @@ function drawPlayer(
   const py = ix(p.y, p.prevY, alpha);
   const box = visualSizePx ?? TILE * CONFIG.player.spriteBoxTiles;
   const cx = px + p.w / 2;
+  // Center the 1.25 x 1.25 sprite on the player center (0.55 above feet), not the hitbox.
+  const cy = py - CONFIG.actorCenterAboveFeetTiles * TILE;
   const dx = cx - box / 2;
-  const dy = py - box;
+  const dy = cy - box / 2;
 
   ctx.save();
   if (p.facing < 0) {
@@ -439,6 +438,230 @@ function drawPlayer(
     drawStunBirds(ctx, img, cx, py - p.h, nowSec);
   }
   if (p.alive) drawWhip(ctx, img, p, alpha);
+}
+
+// --- Player-1 HUD (screen space, CSS px) ---
+
+type HudCell = readonly [number, number, number, number];
+type HudBox = readonly [number, number, number, number];
+
+interface AlphaBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface HudSprite {
+  image: CanvasImageSource;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+}
+
+const hudBoundsCache = new Map<string, AlphaBounds | null>();
+const hudTintedCache = new Map<string, HTMLCanvasElement | null>();
+const hudScaledCache = new Map<string, HTMLCanvasElement>();
+
+function hudCellOrigin(cell: HudCell): [number, number, number, number] {
+  return [cell[0], cell[1], cell[2] - cell[0], cell[3] - cell[1]];
+}
+
+function hudAlphaBounds(img: HTMLImageElement, cell: HudCell): AlphaBounds | null {
+  const key = `${img.src}|${cell.join(',')}`;
+  const cached = hudBoundsCache.get(key);
+  if (cached !== undefined) return cached;
+  if (typeof document === 'undefined') return null;
+  const [sx, sy, sw, sh] = hudCellOrigin(cell);
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const x = c.getContext('2d');
+  if (!x) return null;
+  x.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  const data = x.getImageData(0, 0, sw, sh).data;
+  let minX = sw, minY = sh, maxX = -1, maxY = -1;
+  for (let py = 0; py < sh; py++) {
+    for (let px = 0; px < sw; px++) {
+      if (data[(py * sw + px) * 4 + 3] > 10) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+  }
+  if (maxX < 0) return null; // transparent readback — image still decoding; do NOT cache
+  const bounds = { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  hudBoundsCache.set(key, bounds);
+  return bounds;
+}
+
+// Alpha-cropped sprite region. `tint` produces an offscreen canvas holding only
+// the visible pixels, coloured by multiplying the tint under the sprite's own
+// shading (destination-in silhouette, then multiply by the original).
+function hudSprite(img: HTMLImageElement, cell: HudCell, tint?: string): HudSprite | null {
+  const bounds = hudAlphaBounds(img, cell);
+  const [sx, sy, sw, sh] = hudCellOrigin(cell);
+  if (!bounds) {
+    return { image: img, sx, sy, sw, sh };
+  }
+  if (!tint || typeof document === 'undefined') {
+    return { image: img, sx: sx + bounds.x, sy: sy + bounds.y, sw: bounds.w, sh: bounds.h };
+  }
+  const key = `${img.src}|${cell.join(',')}|${tint}`;
+  const cached = hudTintedCache.get(key);
+  if (cached) {
+    return { image: cached, sx: 0, sy: 0, sw: bounds.w, sh: bounds.h };
+  }
+  const c = document.createElement('canvas');
+  c.width = bounds.w;
+  c.height = bounds.h;
+  const x = c.getContext('2d');
+  if (!x) return null;
+  const srcX = sx + bounds.x;
+  const srcY = sy + bounds.y;
+  x.drawImage(img, srcX, srcY, bounds.w, bounds.h, 0, 0, bounds.w, bounds.h);
+  // Per-pixel tint: scale the tint colour by each pixel's luminance so the
+  // sprite's shading survives; alpha is copied through untouched.
+  const tintRgb = [1, 3, 5].map(i => parseInt(tint.slice(i, i + 2), 16) / 255);
+  const data = x.getImageData(0, 0, bounds.w, bounds.h);
+  const px = data.data;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] === 0) continue;
+    const lum = (px[i] + px[i + 1] + px[i + 2]) / (3 * 255);
+    px[i] = Math.round(tintRgb[0] * 255 * lum);
+    px[i + 1] = Math.round(tintRgb[1] * 255 * lum);
+    px[i + 2] = Math.round(tintRgb[2] * 255 * lum);
+  }
+  x.putImageData(data, 0, 0);
+  hudTintedCache.set(key, c);
+  return { image: c, sx: 0, sy: 0, sw: bounds.w, sh: bounds.h };
+}
+
+// Halving-step downscale cache for sprites drawn much smaller than their source.
+function hudDownscaled(sprite: HudSprite, destW: number, key: string): HudSprite {
+  if (sprite.sw / destW <= 2) return sprite;
+  const cacheKey = `${key}|${Math.round(destW)}`;
+  const hit = hudScaledCache.get(cacheKey);
+  if (hit) return { image: hit, sx: 0, sy: 0, sw: hit.width, sh: hit.height };
+  let w = sprite.sw;
+  let h = sprite.sh;
+  let src: CanvasImageSource = sprite.image;
+  let sx = sprite.sx;
+  let sy = sprite.sy;
+  // Halve until the remaining shrink is <= 2x.
+  while (w / destW > 2 && w > 1 && h > 1) {
+    const nw = Math.max(1, Math.floor(w / 2));
+    const nh = Math.max(1, Math.floor(h / 2));
+    const c = document.createElement('canvas');
+    c.width = nw;
+    c.height = nh;
+    const x = c.getContext('2d');
+    if (!x) break;
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, sx, sy, w, h, 0, 0, nw, nh);
+    src = c;
+    sx = 0;
+    sy = 0;
+    w = nw;
+    h = nh;
+  }
+  if (src instanceof HTMLCanvasElement) hudScaledCache.set(cacheKey, src);
+  return { image: src, sx, sy, sw: w, sh: h };
+}
+
+// Fits the sprite inside box [bx,by,bw,bh], aspect kept, centred horizontally,
+// bottom-aligned. Positions rounded to whole device pixels.
+function drawHudSprite(
+  ctx: CanvasRenderingContext2D,
+  sprite: HudSprite,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  dpr: number,
+) {
+  const fit = Math.min(bw / sprite.sw, bh / sprite.sh);
+  const dw = sprite.sw * fit;
+  const dh = sprite.sh * fit;
+  const r = (v: number) => Math.round(v * dpr) / dpr;
+  const dx = r(bx + (bw - dw) / 2);
+  const dy = r(by + bh - dh);
+  ctx.drawImage(sprite.image, sprite.sx, sprite.sy, sprite.sw, sprite.sh,
+    dx, dy, r(dw), r(dh));
+}
+
+// Draws text whose VISIBLE digit height equals digitH (measureText
+// ascent+descent). `top` is the top of the visible digits; `left` the left edge.
+function drawHudText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  left: number,
+  top: number,
+  digitH: number,
+  dpr: number,
+) {
+  const hud = CONFIG.hud;
+  let fs = digitH * 1.5;
+  ctx.font = `900 ${fs}px sans-serif`;
+  let m = ctx.measureText(text);
+  const vis = (m.actualBoundingBoxAscent || fs * 0.75) + (m.actualBoundingBoxDescent || fs * 0.25);
+  fs *= digitH / vis;
+  ctx.font = `900 ${fs}px sans-serif`;
+  m = ctx.measureText(text);
+  const ascent = m.actualBoundingBoxAscent ?? fs * 0.8;
+  const baseline = top + ascent;
+  const r = (v: number) => Math.round(v * dpr) / dpr;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = hud.outlinePx;
+  ctx.strokeStyle = hud.outlineColor;
+  ctx.strokeText(text, r(left), r(baseline));
+  ctx.fillStyle = hud.textColor;
+  ctx.fillText(text, r(left), r(baseline));
+}
+
+function drawHud(ctx: CanvasRenderingContext2D, images: RenderImages, engine: Engine, dpr: number) {
+  const p1 = engine.players[0];
+  const img = images.hud;
+  // complete + naturalWidth: pixels must be decoded, not just headers parsed —
+  // otherwise alpha-bounds/tint caches can lock in a transparent readback.
+  if (!p1 || !img || !img.complete || img.naturalWidth === 0) return;
+  const hud = CONFIG.hud;
+  const s = hud.scale;
+  const ox = hud.originX;
+  const oy = hud.originY;
+  const box = (b: HudBox): HudBox => [ox + b[0] * s, oy + b[1] * s, b[2] * s, b[3] * s];
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.globalAlpha = hud.iconAlpha;
+
+  // Icons first; the numbers overlap their lower-right on purpose.
+  const heart = hudSprite(img, hud.heartCell, hud.tint);
+  const bomb = hudSprite(img, hud.bombCell);
+  const rope = hudSprite(img, hud.ropeCell);
+  const hudIcon = (sprite: HudSprite | null, b: HudBox, key: string) => {
+    if (!sprite) return;
+    // Intended on-screen width before any downscale, for the >2x shrink rule.
+    const destW = Math.min(b[2], sprite.sw * (b[3] / sprite.sh));
+    drawHudSprite(ctx, hudDownscaled(sprite, destW, key), b[0], b[1], b[2], b[3], dpr);
+  };
+  if (heart) hudIcon(heart, box(hud.heartBox), 'heart');
+  if (bomb) hudIcon(bomb, box(hud.bombBox), 'bomb');
+  if (rope) hudIcon(rope, box(hud.ropeBox), 'rope');
+  ctx.globalAlpha = 1;
+
+  const hp = hud.healthText;
+  drawHudText(ctx, String(p1.hp), ox + hp.x * s, oy + hp.y * s, hp.h * s, dpr);
+  const bt = hud.bombText;
+  drawHudText(ctx, String(p1.bombCount), ox + bt.x * s, oy + bt.y * s, bt.h * s, dpr);
+  const rt = hud.ropeText;
+  drawHudText(ctx, String(p1.ropeCount), ox + rt.x * s, oy + rt.y * s, rt.h * s, dpr);
+  ctx.restore();
 }
 
 export function renderScene(
@@ -594,6 +817,22 @@ export function renderScene(
   for (const prop of engine.props) {
     if (!heldSet.has(prop)) drawProp(ctx, images.items, prop, a);
   }
+  if (images.items.naturalWidth > 0) {
+    const cs = CONFIG.itemsCellPx;
+    const drawSize = CONFIG.crate.pickupSpriteTiles * TILE;
+    for (const item of engine.cratePickups) {
+      if (!item.alive) continue;
+      const entry = CONFIG.crate.loot.find(l => l.kind === item.kind);
+      if (!entry) continue;
+      const cx = ix(item.x, item.prevX, a) + item.w / 2;
+      const cy = ix(item.y, item.prevY, a) - item.h / 2;
+      ctx.drawImage(
+        images.items,
+        entry.cell[0] * cs, entry.cell[1] * cs, cs, cs,
+        cx - drawSize / 2, cy - drawSize / 2, drawSize, drawSize,
+      );
+    }
+  }
   for (const e of engine.enemies) {
     if (!heldSet.has(e)) drawEnemy(ctx, images.caveman, images.player, e, nowSec, a);
   }
@@ -605,13 +844,16 @@ export function renderScene(
       const defaultSize = CONFIG.player.spriteBoxTiles * TILE;
       drawPlayer(ctx, images.player, held, nowSec, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
     } else if ('charging' in held) {
-      const defaultSize = CONFIG.cavemanBoxTiles * TILE;
-      drawEnemy(ctx, images.caveman, images.player, held, nowSec, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
-    } else {
-      const defaultSize = held.kind === 'rock'
-        ? CONFIG.carry.rockHeldSizeOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE
-        : held.h;
+      const defaultSize = CONFIG.itemMetrics.caveman.spriteTiles * TILE;
+      drawEnemy(ctx, images.caveman, images.player, held, nowSec, a,
+        engine.isHeldItemToolEnabled ? engine.getHeldItemToolVisualSize(p, held, defaultSize) : defaultSize);
+    } else if (held.kind === 'bomb') {
+      const defaultSize = held.h;
       drawProp(ctx, images.items, held, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
+    } else {
+      const defaultSize = CONFIG.itemMetrics[held.kind].spriteTiles * TILE;
+      drawProp(ctx, images.items, held, a,
+        engine.isHeldItemToolEnabled ? engine.getHeldItemToolVisualSize(p, held, defaultSize) : defaultSize);
     }
   }
   drawDebris(ctx, images, engine, a);
@@ -624,4 +866,5 @@ export function renderScene(
   if (engine.impactDebug.enabled) {
     engine.impactDebug.draw(ctx, cw, ch, FIXED_DT, [...engine.players, ...engine.enemies, ...engine.props]);
   }
+  drawHud(ctx, images, engine, dpr);
 }

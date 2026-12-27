@@ -7,6 +7,7 @@ export const PLAYER_H = CONFIG.player.heightTiles * TILE;
 export type WhipPhase = 'none' | 'back' | 'forward';
 export type ActorKind = 'player' | 'dummy' | 'npc';
 export type PropKind = 'pot' | 'crate' | 'rock' | 'bomb';
+export type CrateLootKind = 'bombBag' | 'ropePile' | 'bombBox';
 export type SoundEvent =
   | 'whip'
   | 'whipHit'
@@ -24,7 +25,10 @@ export type SoundEvent =
   | 'pickupPot'
   | 'pickupCrate'
   | 'pickupBomb'
-  | 'pickupBody';
+  | 'pickupBody'
+  | 'ropeThrow'
+  | 'ropeAttach'
+  | 'bodyHit';
 
 export interface Rect {
   x: number;
@@ -86,6 +90,7 @@ export interface PlayerState extends ActorMotion {
   hanging: boolean;
   onRope: number | null;
   ropeCount: number;
+  bombCount: number; // lit-bomb inventory; K spends one per spawned bomb
   floorJumpFrames: number;
   ropeJumping: boolean;
   fallDistance: number; // pixels descended since the last support or grab
@@ -101,10 +106,14 @@ export interface PlayerState extends ActorMotion {
   impactInvincibilityFrames: number; // fixed steps, independent of stunT (seconds)
   whipT: number; // remaining time in current whip swing (0 = inactive)
   whipCd: number; // remaining cooldown after swing
+  whipStrikeT: number; // delayed strike-sound timer (sec)
   whipHits: Set<number>; // entity IDs already hit by the current swing
   flingVx: number; // horizontal velocity when whipped off a ledge
   flingT: number; // remaining ledge-fling impulse timer
   jumping: boolean; // airborne from a jump (enables the per-frame release cut)
+  airFrames: number; // airborne frames elapsed since leaving ground (0 while grounded)
+  walkOff: boolean; // true while falling from walking off a ledge (enables hold + coyote)
+  jumpBufferFrames: number; // remaining buffered frames for a held jump press
   held: PropState | EnemyState | PlayerState | null; // carried entity (null = empty hands)
 }
 
@@ -148,6 +157,30 @@ export interface PropState extends MovementAttribution {
   alive: boolean;
   fuseT?: number; // remaining lit-bomb fuse time in seconds
   rotation?: number; // visual bomb rotation in canvas radians
+  crateContents?: CrateLootKind; // rolled once when the crate spawns
+}
+
+export interface CratePickup {
+  id: number;
+  kind: CrateLootKind;
+  x: number; // bottom-left corner (px)
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  onGround: boolean;
+  alive: boolean;
+  collectDelayFrames: number;
+}
+
+export interface PendingCrateSpawn {
+  kind: CrateLootKind;
+  cx: number;
+  cy: number;
+  delayFrames: number;
 }
 
 export type Movable = PlayerState | EnemyState | PropState;
