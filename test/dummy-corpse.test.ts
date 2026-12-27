@@ -61,33 +61,21 @@ function dummyCell(eng: Engine, imgs: RenderImages, ctx: CanvasRenderingContext2
   return 'none';
 }
 
-// Kill the dummy with the real whip, then let the corpse rest for 2 seconds.
+// Kill the dummy directly (the whip no longer damages players), then let the
+// corpse rest for 2 seconds.
 {
   console.log('Case 1: dead dummy holds a single still frame after 2s rest');
   const eng = new Engine();
-  const p = eng.players[0];
   const dummy = eng.players[1];
+  dummy.x = 40 * TILE;
+  dummy.y = FLOOR_Y;
+  dummy.vx = 0; dummy.vy = 0;
+  dummy.onGround = true;
+  dummy.alive = false;
+  dummy.hp = 0;
+  dummy.stunT = 0;
 
-  // Whip the dummy until dead. Each non-fatal hit stuns it for stunDuration
-  // seconds, during which it takes no damage — wait it out like real play.
-  const whipEvery = Math.ceil((CONFIG.whip.duration + CONFIG.whip.cooldown + 0.3) / DT);
-  for (let i = 0; i < Math.round(60 / DT) && dummy.alive; i++) {
-    if (i % whipEvery === 0 && dummy.stunT <= 0 && p.whipT <= 0 && p.whipCd <= 0) {
-      p.x = dummy.x - p.w - 0.6 * TILE;
-      p.y = FLOOR_Y;
-      p.facing = 1;
-      p.onGround = true;
-      p.vx = 0; p.vy = 0;
-      eng.setKey('KeyJ', true);
-      eng.update(DT);
-      eng.setKey('KeyJ', false);
-      continue;
-    }
-    eng.update(DT);
-  }
-  check('dummy is dead', !dummy.alive, `hp=${dummy.hp}`);
-
-  // Let the corpse finish its knockback arc, then rest 2 seconds. Frame times
+  // Let the corpse finish any residual motion, then rest 2 seconds. Frame times
   // jitter like a real browser (hitches up to the 0.1s clamp) — a resting
   // corpse must not turn that into a bounce.
   for (let i = 0; i < 60; i++) eng.update(DT);
@@ -124,6 +112,63 @@ function dummyCell(eng: Engine, imgs: RenderImages, ctx: CanvasRenderingContext2
   }
   check('airborne corpse frame never changes', seenCells.size === 1,
     `cells=${[...seenCells].join(' ')}`);
+}
+
+// Compare physical motion against the living dummy, independently of HP,
+// stun and the death sprite. Use real pickup and release inputs.
+function scenario(dead: boolean, action: string) {
+  const eng = new Engine();
+  const [p, dummy] = eng.players;
+  eng.level.solid.fill(0, eng.level.w, CONFIG.groundTopRow * eng.level.w);
+  eng.enemies[0].x = 56 * TILE;
+  for (const prop of eng.props) prop.alive = false;
+  Object.assign(p, { x: 10 * TILE, y: FLOOR_Y, onGround: true });
+  Object.assign(dummy, { x: p.x, y: FLOOR_Y, onGround: true, stunT: dead ? 0 : 5 });
+  if (dead) eng.damagePlayer(dummy, dummy.hp);
+  function press(...keys: string[]) {
+    for (const key of keys) eng.setKey(key, true);
+    eng.update(DT);
+    for (const key of keys) eng.setKey(key, false);
+  }
+  if (action === 'rock hit') {
+    dummy.x = 16 * TILE;
+    const rock = eng.props.find(item => item.kind === 'rock')!;
+    Object.assign(rock, { alive: true, x: dummy.x - .5 * TILE, y: FLOOR_Y - 1,
+      vx: .2 * TILE / DT, vy: -.01 * TILE / DT, onGround: false, ownerId: p.id });
+    eng.update(DT);
+    check('rock applied player knockback', Math.abs(dummy.vx * DT / TILE - .16) < 1e-8 &&
+      Math.abs(dummy.vy * DT / TILE + .1) < 1e-8);
+  } else {
+    press('KeyS', 'KeyJ');
+    check('dummy picked up', p.held === dummy);
+    eng.update(DT);
+    if (action === 'wall') eng.level.solid[12 + (CONFIG.groundTopRow - 1) * eng.level.w] = 1;
+    if (action === 'up' || action === 'down') {
+      Object.assign(p, { y: FLOOR_Y - 4 * TILE, onGround: false, jumping: true,
+        vx: .145 * TILE / DT, vy: -.11 * TILE / DT });
+    }
+    press('KeyJ', ...(action === 'up' ? ['KeyW'] : action === 'down' || action === 'put down' ? ['KeyS'] : []));
+    check('dummy released', !p.held && dummy.ownerId === p.id);
+  }
+  return { eng, dummy };
+}
+
+for (const action of ['forward', 'up', 'down', 'wall', 'put down', 'rock hit']) {
+  const live = scenario(false, action);
+  const dead = scenario(true, action);
+  let divergence = -1;
+  for (let frame = 0; frame < 150; frame++) {
+    if ((['x', 'y', 'vx', 'vy', 'onGround', 'ownerId'] as const).some(key =>
+      live.dummy[key] !== dead.dummy[key])) {
+      divergence = frame;
+      break;
+    }
+    live.eng.update(DT);
+    dead.eng.update(DT);
+  }
+  check(action + ' matches living motion through rest', divergence === -1 && dead.dummy.onGround &&
+    dead.dummy.vx === 0 && dead.dummy.ownerId === null, 'first difference at frame ' + divergence);
+  check(action + ' preserves death', !dead.dummy.alive && dead.dummy.hp === 0 && dead.dummy.stunT === 0);
 }
 
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} FAILURES`);

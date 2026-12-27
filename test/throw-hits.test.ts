@@ -36,6 +36,12 @@ function makeShot(wallAhead = false, facing: 1 | -1 = 1) {
   eng.setKey('KeyJ', true);
   eng.update(FIXED_DT);
   eng.setKey('KeyJ', false);
+  // The old 0.23 launch no longer qualifies after a 25% rebound.
+  // 0.64 returns at 0.16. Slower rebounds are covered in object-physics.
+  if (wallAhead) {
+    rock.vx = facing * 0.64 * TILE / FIXED_DT;
+    rock.vy = -0.11 * TILE / FIXED_DT; // keep this controlled return below head height
+  }
   return { eng, player, rock };
 }
 
@@ -74,7 +80,7 @@ function throwerHitAfterWall() {
   check('wall-rebounded rock damages the thrower once', player.hp === player.maxHp - 1,
     `hp=${player.hp}/${player.maxHp}`);
   check('thrower hit makes blood and applies configured stun', eng.blood.length === CONFIG.blood.countPerHit &&
-    player.stunT === CONFIG.throwing.throwerStunSeconds,
+    player.stunT === 120 * FIXED_DT,
     `blood=${eng.blood.length} stun=${player.stunT}`);
   check('thrower knockback follows the returning rock', player.vx < 0 && player.vy < 0,
     `vx=${player.vx} vy=${player.vy}`);
@@ -86,8 +92,9 @@ function throwerHitAfterWall() {
   player.vx = 0;
   player.vy = 0;
   eng.setKey('KeyD', true);
-  for (let frame = 0; frame < 179; frame++) eng.update(FIXED_DT);
-  check('thrower remains stunned through update 179', player.stunT > 0,
+  // Ordinary object stun measured at 120 frames, replacing the 180-frame estimate.
+  for (let frame = 0; frame < 119; frame++) eng.update(FIXED_DT);
+  check('thrower remains stunned through update 119', player.stunT > 0,
     `stun=${player.stunT}`);
   const stunnedX = player.x;
   eng.update(FIXED_DT);
@@ -112,7 +119,7 @@ function throwerHitAfterGroundBounce() {
   player.vy = rock.vy;
   player.onGround = false;
   eng.update(FIXED_DT);
-  check('rock cannot damage the thrower after a ground bounce',
+  check('departing rock does not damage a thrower moving away from contact',
     player.hp === player.maxHp && player.stunT === 0 && eng.blood.length === 0,
     `hp=${player.hp}/${player.maxHp} stun=${player.stunT} blood=${eng.blood.length}`);
 }
@@ -148,7 +155,8 @@ function livingTargetHitCase(kind: 'dummy' | 'caveman', afterWall: boolean) {
   const hpBefore = target.hp;
   const bloodBefore = eng.blood.length;
   for (let frame = 0; frame < 30 && target.hp === hpBefore; frame++) eng.update(FIXED_DT);
-  const hit = target.hp === hpBefore - (afterWall ? CONFIG.throwing.damage : 0);
+  // Phase 1 ricochet trials supersede the old blanket floor immunity.
+  const hit = target.hp === hpBefore - CONFIG.throwing.damage;
   check(`${kind} ${afterWall ? 'after wall' : 'after ground bounce'} hit rule`, reachedImpactPoint && hit,
     `reached=${reachedImpactPoint} hp=${target.hp}/${hpBefore}`);
   if (afterWall) {
@@ -159,7 +167,7 @@ function livingTargetHitCase(kind: 'dummy' | 'caveman', afterWall: boolean) {
       `hp=${target.hp} blood=${eng.blood.length}`);
     check(`${kind} hit makes blood`, bloodAfterFirstHit === bloodBefore + CONFIG.blood.countPerHit);
   } else {
-    check(`${kind} takes no damage or blood after ground bounce`, target.hp === hpBefore && eng.blood.length === bloodBefore,
+    check(`${kind} takes damage and bleeds after a fast ground bounce`, hit && eng.blood.length === bloodBefore + CONFIG.blood.countPerHit,
       `hp=${target.hp}/${hpBefore} blood=${eng.blood.length - bloodBefore}`);
   }
 }
@@ -181,7 +189,7 @@ function makeHeldShot(kind: HeldKind, facing: 1 | -1, mode: ThrowMode) {
     if (other !== player && other !== held) other.x = 70 * TILE;
   }
   for (const enemy of eng.enemies) {
-    if (enemy !== held) enemy.x = 70 * TILE;
+    if (enemy !== held) enemy.x = 55 * TILE; // avoid the parked dummy
   }
   player.x = (facing > 0 ? 20 : 30) * TILE;
   player.y = FLOOR_Y;
@@ -246,11 +254,18 @@ function knockbackDirectionCase(kind: 'dummy' | 'caveman', facing: 1 | -1) {
     target.vx * facing > 0 && target.vy < 0 && target.stunT > 0,
     `targetFacing=${target.facing} vx=${target.vx} vy=${target.vy} stun=${target.stunT}`);
   const wallEdge = wallX * TILE;
-  for (let frame = 0; frame < 90 && target.vx !== 0; frame++) eng.update(FIXED_DT);
-  const stoppedAtWall = facing > 0
-    ? target.vx === 0 && target.x + target.w <= wallEdge + 0.01 && target.x + target.w >= wallEdge - 0.01
-    : target.vx === 0 && target.x >= wallEdge + TILE - 0.01 && target.x <= wallEdge + TILE + 0.01;
-  check(`${kind} knockback stops at wall`, stoppedAtWall,
+  // Stunned bodies used to stop. Phase 2 measured distinct wall returns.
+  let bounced = false;
+  for (let frame = 0; frame < 90 && target.vx !== 0; frame++) {
+    const vx = target.vx;
+    eng.update(FIXED_DT);
+    if (target.vx * facing < 0) {
+      const edge = facing > 0 ? target.x + target.w - wallEdge : target.x - wallEdge - TILE;
+      bounced = Math.abs(edge) < 0.01 && Math.abs(target.vx / vx + (kind === 'dummy' ? 0.25 : 0.125)) < 1e-8;
+      break;
+    }
+  }
+  check(`${kind} knockback rebounds at wall`, bounced,
     `x=${target.x / TILE} vx=${target.vx} wall=${wallX}`);
   void rock;
 }

@@ -25,8 +25,8 @@ for (const facing of [1, -1] as const) {
   player.held = rock;
 
   const checkAnchor = (state: string) => {
-    const expectedX = player.x + player.w / 2 + facing * CONFIG.carry.rockHeldForwardOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE - rock.w / 2;
-    const expectedY = player.y - CONFIG.carry.rockHeldLiftTiles * TILE;
+    const expectedX = player.x + player.w / 2 + facing * CONFIG.carry.rockHeldForwardOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE - rock.w / 2 + facing * CONFIG.carry.heldItemToolDefaults.rock.xPx;
+    const expectedY = player.y - CONFIG.carry.rockHeldLiftTiles * TILE + CONFIG.carry.heldItemToolDefaults.rock.yPx;
     check(`${state}, facing ${facing}: rock stays at hand anchor`,
       Math.abs(rock.x - expectedX) < 0.001 && Math.abs(rock.y - expectedY) < 0.001,
       `rock=(${rock.x.toFixed(1)},${rock.y.toFixed(1)}) expected=(${expectedX.toFixed(1)},${expectedY.toFixed(1)})`);

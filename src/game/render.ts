@@ -1,4 +1,4 @@
-import { getWhipBox, getWhipPhase, type Engine } from './engine';
+import { FIXED_DT, getWhipBox, getWhipPhase, type Engine } from './engine';
 import { CONFIG } from './config';
 import { TILE, type BloodParticle, type EnemyState, type PlayerState, type PropState } from './types';
 
@@ -10,6 +10,7 @@ export interface RenderImages {
   items: HTMLImageElement;
   blood: HTMLImageElement;
   bg: HTMLImageElement;
+  fxExplosion?: HTMLImageElement;
 }
 
 const WALK_FRAMES = 8; // frames 2-9
@@ -132,8 +133,52 @@ function drawProp(ctx: CanvasRenderingContext2D, itemsImg: HTMLImageElement, pro
   if (!prop.alive) return;
   const px = ix(prop.x, prop.prevX, alpha);
   const py = ix(prop.y, prop.prevY, alpha);
-  const boxSize = visualSizePx ?? prop.h;
+  const boxSize = visualSizePx ?? (prop.kind === 'bomb' ? CONFIG.bomb.spriteSizeTiles * TILE : prop.h);
   const top = py - boxSize;
+  if (prop.kind === 'bomb') {
+    const elapsed = Math.max(0, CONFIG.bomb.fuseSeconds - (prop.fuseT ?? CONFIG.bomb.fuseSeconds));
+    const interval = (prop.fuseT ?? CONFIG.bomb.fuseSeconds) <= CONFIG.bomb.flashFastLastSeconds
+      ? CONFIG.bomb.flashFastIntervalSeconds
+      : CONFIG.bomb.flashSlowIntervalSeconds;
+    const flashing = Math.floor(elapsed / interval) % 2 === 1;
+    // Normal/red cells share the same crop bounds; keep one stable anchor as fuse speed changes.
+    const cellIndex = flashing ? 1 : 0;
+    const cell = CONFIG.bomb.itemCells[cellIndex];
+    const cs = CONFIG.itemsCellPx;
+    const cellScale = boxSize / cs;
+    const drawX = px + (prop.w - boxSize) / 2;
+    const drawY = top + CONFIG.bomb.itemBottomPadPx[cellIndex] * cellScale;
+    const visualCenterX = itemsImg.naturalWidth > 0
+      ? drawX + CONFIG.bomb.itemVisibleCenterPx[0] * cellScale
+      : px + prop.w / 2;
+    const visualCenterY = itemsImg.naturalWidth > 0
+      ? drawY + CONFIG.bomb.itemVisibleCenterPx[1] * cellScale
+      : py - boxSize * 0.4;
+    ctx.save();
+    ctx.translate(visualCenterX, visualCenterY);
+    ctx.rotate(prop.rotation ?? 0);
+    if (itemsImg.naturalWidth > 0) {
+      ctx.drawImage(
+        itemsImg,
+        cell[0] * cs, cell[1] * cs, cs, cs,
+        drawX - visualCenterX, drawY - visualCenterY,
+        boxSize, boxSize,
+      );
+    } else {
+      ctx.fillStyle = '#24252a';
+      ctx.beginPath();
+      ctx.arc(0, 0, boxSize * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#d79b42';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -boxSize * 0.4);
+      ctx.lineTo(boxSize * 0.2, -boxSize * 0.6);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
   if (itemsImg.naturalWidth > 0) {
     const cs = CONFIG.itemsCellPx;
     const item =
@@ -164,6 +209,29 @@ function drawProp(ctx: CanvasRenderingContext2D, itemsImg: HTMLImageElement, pro
   }
 }
 
+function drawExplosion(ctx: CanvasRenderingContext2D, image: HTMLImageElement | undefined, explosion: Engine['explosions'][number]) {
+  if (!image || image.naturalWidth === 0) return;
+  const frame = Math.min(
+    CONFIG.bomb.explosionFrameCount - 1,
+    Math.floor(explosion.age / (FIXED_DT * CONFIG.bomb.explosionFrameIntervalUpdates)),
+  );
+  const cols = image.naturalWidth / CONFIG.bomb.explosionCellPx;
+  const cellX = frame % cols;
+  const cellY = Math.floor(frame / cols);
+  const size = CONFIG.bomb.explosionSizeTiles * TILE;
+  ctx.drawImage(
+    image,
+    cellX * CONFIG.bomb.explosionCellPx,
+    cellY * CONFIG.bomb.explosionCellPx,
+    CONFIG.bomb.explosionCellPx,
+    CONFIG.bomb.explosionCellPx,
+    explosion.x - size / 2,
+    explosion.y - size / 2,
+    size,
+    size,
+  );
+}
+
 function drawEnemy(
   ctx: CanvasRenderingContext2D,
   cavemanImg: HTMLImageElement,
@@ -171,11 +239,13 @@ function drawEnemy(
   e: EnemyState,
   nowSec: number,
   alpha: number,
+  visualSizePx?: number,
 ) {
   const ex = ix(e.x, e.prevX, alpha);
   const ey = ix(e.y, e.prevY, alpha);
   const top = ey - e.h;
   const cx = ex + e.w / 2;
+  const box = visualSizePx ?? TILE * CONFIG.cavemanBoxTiles;
   if (cavemanImg.naturalWidth > 0) {
     const cs = CONFIG.cavemanCellPx;
     let cell: readonly [number, number];
@@ -196,7 +266,6 @@ function drawEnemy(
     } else {
       cell = CONFIG.cavemanIdleCell;
     }
-    const box = TILE * CONFIG.cavemanBoxTiles;
     ctx.save();
     if (e.facing < 0) {
       ctx.translate(cx, 0);
@@ -211,10 +280,14 @@ function drawEnemy(
     ctx.restore();
   } else {
     ctx.fillStyle = !e.alive ? '#5c2a24' : e.stunT > 0 ? '#e8c547' : '#b84a39';
-    ctx.fillRect(ex, top, e.w, e.h);
+    const drawX = visualSizePx === undefined ? ex : cx - box / 2;
+    const drawY = visualSizePx === undefined ? top : ey - box;
+    const drawW = visualSizePx === undefined ? e.w : box;
+    const drawH = visualSizePx === undefined ? e.h : box;
+    ctx.fillRect(drawX, drawY, drawW, drawH);
     ctx.strokeStyle = '#1b1b1b';
     ctx.lineWidth = 2;
-    ctx.strokeRect(ex, top, e.w, e.h);
+    ctx.strokeRect(drawX, drawY, drawW, drawH);
   }
   if (e.alive && e.stunT > 0) {
     drawStunBirds(ctx, charImg, cx, top, nowSec);
@@ -256,10 +329,11 @@ function drawPlayer(
   p: PlayerState,
   nowSec: number,
   alpha: number,
+  visualSizePx?: number,
 ) {
   const px = ix(p.x, p.prevX, alpha);
   const py = ix(p.y, p.prevY, alpha);
-  const box = TILE * CONFIG.player.spriteBoxTiles;
+  const box = visualSizePx ?? TILE * CONFIG.player.spriteBoxTiles;
   const cx = px + p.w / 2;
   const dx = cx - box / 2;
   const dy = py - box;
@@ -448,17 +522,26 @@ export function renderScene(
   for (const p of engine.players) {
     const held = p.held;
     if (!held) continue;
-    if ('human' in held) drawPlayer(ctx, images.player, held, nowSec, a);
-    else if ('charging' in held) drawEnemy(ctx, images.caveman, images.player, held, nowSec, a);
-    else drawProp(
-      ctx,
-      images.items,
-      held,
-      a,
-      held.kind === 'rock' ? CONFIG.carry.rockHeldSizeOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE : undefined,
-    );
+    if ('human' in held) {
+      const defaultSize = CONFIG.player.spriteBoxTiles * TILE;
+      drawPlayer(ctx, images.player, held, nowSec, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
+    } else if ('charging' in held) {
+      const defaultSize = CONFIG.cavemanBoxTiles * TILE;
+      drawEnemy(ctx, images.caveman, images.player, held, nowSec, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
+    } else {
+      const defaultSize = held.kind === 'rock'
+        ? CONFIG.carry.rockHeldSizeOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE
+        : held.h;
+      drawProp(ctx, images.items, held, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
+    }
   }
+  for (const explosion of engine.explosions) drawExplosion(ctx, images.fxExplosion, explosion);
   drawBlood(ctx, images.blood, engine.blood, a);
   engine.drawDebugFlightTrace(ctx);
+  engine.drawDebugGrid(ctx);
   ctx.restore();
+  engine.drawHeldItemToolOverlay(ctx);
+  if (engine.impactDebug.enabled) {
+    engine.impactDebug.draw(ctx, cw, ch, FIXED_DT, [...engine.players, ...engine.enemies, ...engine.props]);
+  }
 }

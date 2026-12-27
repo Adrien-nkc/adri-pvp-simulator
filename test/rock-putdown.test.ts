@@ -58,6 +58,7 @@ function releaseRock(facing: 1 | -1, twoTilesAboveFloor: boolean) {
   }
 
   eng.setKey('KeyS', true);
+  eng.update(DT); // establish crouch before the put-down
   eng.setKey('KeyJ', true);
   eng.update(DT); // release update is update 0
   eng.setKey('KeyJ', false);

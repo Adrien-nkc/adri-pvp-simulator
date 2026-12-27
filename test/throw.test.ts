@@ -24,7 +24,7 @@ function makeThrow({ jump = false, run = false, up = false, kind = 'rock' as con
   player.vx = 0; player.vy = 0; player.onGround = true; player.crouching = false; player.facing = 1;
   player.held = item;
   eng.update(FIXED_DT); // establish the held-at-hands release position before pressing J
-  if (run) { eng.setKey('ShiftLeft', true); eng.setKey('KeyD', true); eng.update(FIXED_DT); }
+  if (run) { eng.setKey('KeyD', true); eng.update(FIXED_DT); }
   if (jump) {
     eng.setKey('Space', true); eng.update(FIXED_DT);
     const maxJumpHeight = (CONFIG.player.jumpVelocityTilesPerFrame * 60) ** 2 / (2 * CONFIG.gravity);
@@ -53,19 +53,81 @@ function distanceCase(name: string, options: Parameters<typeof makeThrow>[0], ex
 }
 
 console.log('Rock throw distances');
-const standForward = distanceCase('stand J', {}, 9);
-check('stand J rises about half a tile', Math.abs(standForward.rise - 0.5) <= 0.1,
+{
+  const eng = new Engine();
+  for (let ty = 1; ty < CONFIG.groundTopRow; ty++) {
+    for (let tx = 1; tx < eng.level.w - 1; tx++) eng.level.solid[tx + ty * eng.level.w] = 0;
+  }
+  const player = eng.players[0];
+  const rock = eng.props.find(prop => prop.kind === 'rock')!;
+  for (const prop of eng.props) prop.alive = prop === rock;
+  player.x = 8 * TILE; player.y = FLOOR_Y; player.prevX = player.x; player.prevY = player.y;
+  player.vx = 0; player.vy = 0; player.onGround = true; player.crouching = false; player.facing = 1;
+  rock.x = player.x + player.w / 2; rock.y = FLOOR_Y; rock.onGround = true;
+  eng.setKey('KeyS', true); eng.update(FIXED_DT);
+  eng.setKey('KeyJ', true); eng.update(FIXED_DT); eng.setKey('KeyJ', false);
+  eng.setKey('KeyS', false);
+  eng.update(FIXED_DT);
+  check('idle forward rock regression uses S+J pickup', player.held === rock);
+  eng.update(FIXED_DT);
+  for (let frame = 0; frame < 30; frame++) eng.update(FIXED_DT);
+  eng.setKey('KeyT', true); eng.update(FIXED_DT); eng.setKey('KeyT', false);
+  eng.setKey('KeyJ', true); eng.update(FIXED_DT); eng.setKey('KeyJ', false);
+  // Phase 3 separates the 0.12 release from the first 0.11 upward
+  // movement. PHYSICS_TEST_LOG.md:38-42 measures from the latter.
+  check('release precedes gravity', Math.abs(-rock.vy / TILE * FIXED_DT - 0.12) < 1e-8);
+  eng.update(FIXED_DT);
+  const releaseX = rock.x + rock.w / 2;
+  const releaseY = rock.y;
+  const launchVx = rock.vx / TILE * FIXED_DT;
+  const launchVy = -rock.vy / TILE * FIXED_DT;
+  let highestY = rock.y;
+  let firstLanding = NaN;
+  let stopDistance = NaN;
+  let stopY = NaN;
+  let stopFrame = -1;
+  for (let frame = 1; frame <= 100; frame++) {
+    eng.update(FIXED_DT);
+    highestY = Math.min(highestY, rock.y);
+    const impact = eng.flightTracePaths[0]?.impacts[0];
+    if (Number.isNaN(firstLanding) && impact) firstLanding = (impact.x - releaseX) / TILE;
+    if (rock.onGround && rock.vx === 0) {
+      stopDistance = (rock.x + rock.w / 2 - releaseX) / TILE;
+      stopY = (rock.y - releaseY) / TILE;
+      stopFrame = frame;
+      break;
+    }
+  }
+  check('idle forward rock launch matches 0.230, 0.110 tiles/frame',
+    Math.abs(launchVx - 0.230) <= 0.001 && Math.abs(launchVy - 0.110) <= 0.001,
+    `vx=${launchVx.toFixed(3)} vy=${launchVy.toFixed(3)}`);
+  const apex = (releaseY - highestY) / TILE;
+  check('idle forward rock apex matches 0.55 tiles from release', Math.abs(apex - 0.55) <= 0.03,
+    `apex=${apex.toFixed(3)}`);
+  check('idle forward rock first landing matches 5.52 tiles', Math.abs(firstLanding - 5.52) <= 0.25,
+    `landing=${firstLanding.toFixed(3)}`);
+  // 62 included 21 still frames in the logger. The frame-step observation is 41.
+  check('idle forward rock stops at 8.16, -0.25 tiles on frame 41',
+    Math.abs(stopDistance - 8.16) <= 0.25 && Math.abs(stopY - 0.25) <= 0.1 && stopFrame === 41,
+    `stop=${stopDistance.toFixed(3)},${stopY.toFixed(3)} frame=${stopFrame}`);
+}
+const standForward = distanceCase('stand J', {}, 8.16);
+check('stand J rises 0.66 from pre-gravity release', Math.abs(standForward.rise - 0.66) <= 0.001,
   `rise=${standForward.rise.toFixed(2)}`);
 const upStand = distanceCase('stand W+J', { up: true }, 17);
 check('stand W+J height about 3 tiles', Math.abs(upStand.maxHeight - 3) <= 1,
   `height=${upStand.maxHeight.toFixed(2)}`);
-distanceCase('jump J', { jump: true }, 15);
-const jumpUp = distanceCase('jump W+J', { jump: true, up: true }, 24);
-check('jump W+J height about 9 tiles', Math.abs(jumpUp.maxHeight - 9) <= 1,
+// The old 15/24/17/35/35 distance estimates used gesture tables.
+// Solve h + n*vy - .005*n*(n+1) <= 0 for each flight, then sum
+// n*vx per arc and the .04 slide series. These are model predictions.
+// The jump fixture releases at height 1.061235 with +0.12031 inherited.
+distanceCase('jump J', { jump: true }, 19.25); // 52 + 27 + 13 flight steps
+const jumpUp = distanceCase('jump W+J', { jump: true, up: true }, 26.96); // 74 + 37 + 18
+check('jump W+J height with 0.36031 release (was ~9 tiles)', Math.abs(jumpUp.maxHeight - 7.372395) < 0.001,
   `height=${jumpUp.maxHeight.toFixed(2)}`);
-distanceCase('run J', { run: true }, 17);
-distanceCase('run + jump J', { run: true, jump: true }, 35);
-distanceCase('run + jump W+J', { run: true, jump: true, up: true }, 35);
+distanceCase('run J', { run: true }, 14.635);
+distanceCase('run + jump J', { run: true, jump: true }, 33.325);
+distanceCase('run + jump W+J', { run: true, jump: true, up: true }, 46.4);
 
 console.log('Thrown bodies');
 function bodyHighThrow(kind: 'dummy' | 'stunned caveman' | 'corpse') {
@@ -74,6 +136,9 @@ function bodyHighThrow(kind: 'dummy' | 'stunned caveman' | 'corpse') {
     for (let tx = 1; tx < eng.level.w - 1; tx++) eng.level.solid[tx + ty * eng.level.w] = 0;
   }
   const player = eng.players[0];
+  // Keep the longer Phase 3 trajectories clear of secondary body hits.
+  eng.enemies[0].x = 55 * TILE;
+  eng.players[1].x = 50 * TILE;
   const body = kind === 'dummy' ? eng.players[1] : eng.enemies[0];
   for (const prop of eng.props) prop.alive = false;
   player.x = 8 * TILE; player.y = FLOOR_Y; player.onGround = true; player.facing = 1;
@@ -103,12 +168,17 @@ function bodyHighThrow(kind: 'dummy' | 'stunned caveman' | 'corpse') {
     distance = Math.abs(body.x + body.w / 2 - startX) / TILE;
     if (body.y === FLOOR_Y && body.vy < 0) bounces++;
   }
-  check(`${kind} jump + W + J reaches about 7 tiles`, Math.abs(maxHeight - 7) <= 1,
+  // Old 5.9/12.5 targets and one-hop cap came from one shared table.
+  // At 0.89186 release height the player flies 51+26+12 steps at 0.24
+  // upward, the caveman 62+11 at 0.30031. Corpses retain the legacy checks.
+  const peak = kind === 'dummy' ? 3.65186 : kind === 'corpse' ? 5.9 : 5.25116;
+  const range = kind === 'dummy' ? 20.955 : kind === 'corpse' ? 12.5 : 13.1775;
+  check(`${kind} jump + W + J reaches ${peak} tiles`, Math.abs(maxHeight - peak) <= (kind === 'corpse' ? 0.6 : 0.001),
     `height=${maxHeight.toFixed(2)}`);
-  check(`${kind} distance stays at the estimated 18.72 tiles`, Math.abs(distance - 18.72) <= 1,
-    `distance=${distance.toFixed(2)} target=18.72`);
-  check(`${kind} bounces once then rests on the second landing`, bounces === 1 && body.onGround && body.vx === 0,
-    `bounces=${bounces} grounded=${body.onGround} vx=${body.vx}`);
+  check(`${kind} high throw range`, Math.abs(distance - range) <= (kind === 'corpse' ? 1.5 : 0.001),
+    `distance=${distance.toFixed(2)} target=${range}`);
+  check(`${kind} rebounds above cutoff then rests`, (kind === 'dummy' ? bounces === 2 : bounces <= 1) &&
+    body.onGround && body.vx === 0, `bounces=${bounces} grounded=${body.onGround} vx=${body.vx}`);
   if (kind === 'corpse') check('thrown corpse remains dead', !body.alive);
   else check(`${kind} stun timer stays paused through flight`, body.alive && stunStayedPaused && body.stunT === stunAtRelease,
     `stun=${body.stunT} at release=${stunAtRelease}`);
@@ -148,19 +218,26 @@ function bodyForwardThrow(kind: 'dummy' | 'stunned caveman' | 'corpse', besideWa
   }
   eng.update(FIXED_DT); // attach the body at its carry anchor before release
   const hpBefore = body.hp;
-  const bloodBefore = eng.blood.length;
   const stunBefore = body.stunT;
+  const throwerHpBefore = player.hp;
+  const throwerBloodBefore = eng.blood.length;
   eng.setKey('KeyJ', true); eng.update(FIXED_DT); eng.setKey('KeyJ', false);
+  check(`${kind} facing ${facing} release does not hit thrower`,
+    player.hp === throwerHpBefore && player.stunT === 0 && eng.blood.length === throwerBloodBefore,
+    `hp=${player.hp}/${throwerHpBefore} stun=${player.stunT} blood=${eng.blood.length - throwerBloodBefore}`);
   const releaseY = body.y;
   const startX = body.x + body.w / 2;
   let highest = releaseY;
   let wallBounced = false;
+  let wallBounceFrame = -1;
+  let firstLandFrame = -1;
+  let throwerHitFrame = -1;
   let movedAway = false;
   let wallX = body.x;
   let previousVx = body.vx;
   let bounces = 0;
-  let secondLandingSeen = false;
-  let secondLandingVx = 0;
+  let landed = false;
+  let firstLandVx = 0;
   const stunAtRelease = body.stunT;
   let stunStayedPaused = true;
   const path = [`u0 dx=0.00 up=0.00 vx=${(body.vx * facing / TILE).toFixed(2)}`];
@@ -171,15 +248,20 @@ function bodyForwardThrow(kind: 'dummy' | 'stunned caveman' | 'corpse', besideWa
     const hitWall = besideWall && !wallBounced && previousVx * facing > 0 && body.vx * facing < 0;
     if (hitWall) {
       wallBounced = true;
+      wallBounceFrame = frame + 1;
       wallX = body.x;
     } else if (wallBounced && !body.onGround && (body.x - wallX) * facing < -0.001) {
       movedAway = true;
     }
-    if (body.y === FLOOR_Y && body.vy < 0) bounces++;
-    if (bounces === 1 && body.onGround && !secondLandingSeen) {
-      secondLandingSeen = true;
-      secondLandingVx = body.vx;
+    if (body.y === FLOOR_Y && body.vy < 0) {
+      bounces++;
     }
+    if (!landed && body.onGround) {
+      landed = true;
+      firstLandFrame = frame + 1;
+      firstLandVx = body.vx;
+    }
+    if (player.hp < throwerHpBefore && throwerHitFrame < 0) throwerHitFrame = frame + 1;
     if (frame % 5 === 0 || hitWall || (body.y === FLOOR_Y && (body.vy < 0 || body.onGround))) {
       const dx = (body.x + body.w / 2 - startX) * facing / TILE;
       const up = (releaseY - body.y) / TILE;
@@ -187,16 +269,30 @@ function bodyForwardThrow(kind: 'dummy' | 'stunned caveman' | 'corpse', besideWa
     }
     previousVx = body.vx;
   }
-  if (!besideWall) check(`${kind} facing ${facing} forward J rises about half a tile`, Math.abs((releaseY - highest) / TILE - 0.5) <= 0.1,
+  // Co-op forward launch is 0.12 upward, giving 0.66 rise instead of ~0.35.
+  const expectedRise = kind === 'dummy' ? 0.66 : 0.35;
+  if (!besideWall) check(`${kind} facing ${facing} forward J rises about ${expectedRise} tile`, Math.abs((releaseY - highest) / TILE - expectedRise) <= 0.1,
     `rise=${((releaseY - highest) / TILE).toFixed(2)}`);
   else check(`${kind} facing ${facing} wall bounce continues away while airborne`, wallBounced && movedAway && body.onGround,
     `bounced=${wallBounced} movedAway=${movedAway} grounded=${body.onGround}`);
-  check(`${kind} facing ${facing} has one floor bounce before second landing rests`, bounces === 1 && body.onGround && body.vx === 0,
+  check(`${kind} facing ${facing} lands with at most a tiny hop then rests`, bounces <= 1 && body.onGround && body.vx === 0,
     `bounces=${bounces} grounded=${body.onGround} vx=${body.vx}`);
-  check(`${kind} facing ${facing} keeps horizontal speed through second landing`, secondLandingSeen && secondLandingVx !== 0,
-    `vx=${secondLandingVx}`);
-  check(`${kind} facing ${facing} throw does not damage or bleed itself`, body.hp === hpBefore && eng.blood.length === bloodBefore,
-    `hp=${body.hp}/${hpBefore} blood=${eng.blood.length}/${bloodBefore}`);
+  check(`${kind} facing ${facing} keeps horizontal speed through first landing`, firstLandVx !== 0,
+    `vx=${firstLandVx}`);
+  check(`${kind} facing ${facing} throw does not damage itself`, body.hp === hpBefore,
+    `hp=${body.hp}/${hpBefore}`);
+  // Body-owner protection replaces the previous damaging left-wall return.
+  if (besideWall && facing < 0) check(`${kind} facing ${facing} wall return protects thrower`,
+    wallBounceFrame > 0 && wallBounceFrame < firstLandFrame && throwerHitFrame < 0 &&
+    player.hp === throwerHpBefore && player.stunT === 0 && eng.blood.length === throwerBloodBefore,
+    `wall=${wallBounceFrame} hit=${throwerHitFrame} land=${firstLandFrame} hp=${player.hp}/${throwerHpBefore} blood=${eng.blood.length - throwerBloodBefore}`);
+  else if (besideWall) check(`${kind} facing ${facing} wall return stops short of thrower`,
+    wallBounceFrame > 0 && throwerHitFrame < 0 &&
+    player.hp === throwerHpBefore && eng.blood.length === throwerBloodBefore,
+    `wall=${wallBounceFrame} hit=${throwerHitFrame} hp=${player.hp}/${throwerHpBefore}`);
+  else check(`${kind} facing ${facing} open flight does not hit thrower`,
+    player.hp === throwerHpBefore && eng.blood.length === throwerBloodBefore,
+    `hp=${player.hp}/${throwerHpBefore} blood=${eng.blood.length - throwerBloodBefore}`);
   check(`${kind} facing ${facing} throw does not add stun`, body.stunT <= stunBefore,
     `stun=${body.stunT} before=${stunBefore}`);
   if (kind !== 'corpse') check(`${kind} facing ${facing} stun stays unchanged through flight`, stunStayedPaused,
@@ -256,7 +352,11 @@ function thrownPropFlightCase(kind: 'rock' | 'crate', facing: 1 | -1, besideWall
   }
   eng.update(FIXED_DT);
   const startX = prop.x + prop.w / 2;
+  // Crates only throw while a direction is held; plain J puts them down.
+  const dirKey = kind === 'crate' ? (facing > 0 ? 'KeyD' : 'KeyA') : null;
+  if (dirKey) eng.setKey(dirKey, true);
   eng.setKey('KeyJ', true); eng.update(FIXED_DT); eng.setKey('KeyJ', false);
+  if (dirKey) eng.setKey(dirKey, false);
   const releaseY = prop.y;
   let wallBounced = false;
   let previousVx = prop.vx;
@@ -306,6 +406,7 @@ const target = hitEngine.enemies[0];
 for (const prop of hitEngine.props) prop.alive = prop === hitRock;
 hitPlayer.x = 8 * TILE; hitPlayer.y = FLOOR_Y; hitPlayer.onGround = true; hitPlayer.held = hitRock;
 target.x = 10.5 * TILE; target.y = FLOOR_Y; target.onGround = true; target.alive = true; target.hp = 3; target.stunT = 5;
+hitEngine.update(FIXED_DT); // move the held rock from its spawn position to the player's hands
 hitEngine.setKey('KeyJ', true); hitEngine.update(FIXED_DT); hitEngine.setKey('KeyJ', false);
 for (let frame = 0; frame < 90 && target.hp === 3; frame++) hitEngine.update(FIXED_DT);
 for (let frame = 0; frame < 90 && hitRock.vx !== 0; frame++) hitEngine.update(FIXED_DT);

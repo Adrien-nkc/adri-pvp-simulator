@@ -1,5 +1,5 @@
-// Parity tests: caveman and dummy share the exact same whip-hit handler and body physics
-// while knocked back, stunned, or dead. Also verifies dead dummy stays on one still frame.
+// Phase 3 distinguishes the two whip weights and stun durations.
+// The caveman alone takes damage. A clean player whip lasts 25 frames.
 // Run: npx rolldown test/parity.test.ts --platform node -o test/.build/parity.test.mjs && node test/.build/parity.test.mjs
 
 import { Engine } from '../src/game/engine';
@@ -27,6 +27,8 @@ type Target = {
 };
 
 interface RunResult {
+  stunAtHit: number;
+  wallRatio: number | null;
   dx: number;
   rise: number;
   endY: number;
@@ -62,6 +64,7 @@ function runScenario(
   p.whipT = 0; p.whipCd = 0; p.whipHits.clear();
   eng.blood.length = 0;
 
+  let stunAtHit = 0;
   let hitStartX: number | null = null;
   let hitStartY: number | null = null;
   let minY = t.y;
@@ -69,12 +72,18 @@ function runScenario(
   let sawFallingAfterPeak = false;
   let prevVy = 0;
   let bloodCount = 0;
+  let wallRatio: number | null = null;
 
   eng.setKey('KeyJ', true);
   for (let i = 0; i < frames; i++) {
+    const vx = t.vx;
     eng.update(DT);
+    if (hitStartX !== null && vx * t.vx < 0 && Math.abs(t.x + t.w - WALL_X) < 0.001) {
+      wallRatio = -t.vx / vx;
+    }
     if (i === 0) eng.setKey('KeyJ', false);
     if (hitStartX === null && p.whipHits.size > 0) {
+      stunAtHit = t.stunT;
       hitStartX = t.x;
       hitStartY = t.y;
       bloodCount = eng.blood.length;
@@ -88,6 +97,8 @@ function runScenario(
   }
 
   return {
+    stunAtHit,
+    wallRatio,
     dx: hitStartX === null ? 0 : (t.x - hitStartX) / TILE,
     rise: hitStartY === null ? 0 : (hitStartY - minY) / TILE,
     endY: (FLOOR_Y - t.y) / TILE,
@@ -101,19 +112,37 @@ function runScenario(
 }
 
 function assertParity(label: string, c: RunResult, d: RunResult, opts?: { checkRight?: boolean }) {
-  check(`${label}: dx matches (caveman=${c.dx.toFixed(3)}, dummy=${d.dx.toFixed(3)})`,
-    Math.abs(c.dx - d.dx) < 1e-4, `c=${c.dx.toFixed(4)} d=${d.dx.toFixed(4)}`);
-  check(`${label}: rise matches (caveman=${c.rise.toFixed(3)}, dummy=${d.rise.toFixed(3)})`,
-    Math.abs(c.rise - d.rise) < 1e-4, `c=${c.rise.toFixed(4)} d=${d.rise.toFixed(4)}`);
-  check(`${label}: endY matches`, Math.abs(c.endY - d.endY) < 1e-4, `c=${c.endY.toFixed(4)} d=${d.endY.toFixed(4)}`);
-  check(`${label}: stunT matches`, Math.abs(c.stunT - d.stunT) < 1e-4, `c=${c.stunT.toFixed(4)} d=${d.stunT.toFixed(4)}`);
-  check(`${label}: alive matches`, c.alive === d.alive, `c=${c.alive} d=${d.alive}`);
-  check(`${label}: floor bounce matches`, c.bouncedUp === d.bouncedUp, `c=${c.bouncedUp} d=${d.bouncedUp}`);
-  check(`${label}: blood count matches`, c.bloodCount === d.bloodCount, `c=${c.bloodCount} d=${d.bloodCount}`);
+  // Equal travel was an artifact of the old distance-based impulse.
+  // Phase 3's .075 and .100 launches give .245 and .450 upward travel.
+  const midair = label === 'midair';
+  const corpse = label === 'corpse';
+  const lethal = label === 'killing hit';
   if (opts?.checkRight) {
-    check(`${label}: both stopped at wall`, Math.abs(c.endRight - 42) < 1e-4 && Math.abs(d.endRight - 42) < 1e-4,
+    check(`${label}: measured wall velocities`, c.wallRatio === 0.125 && d.wallRatio === 0.25);
+  } else {
+    const cTravel = corpse ? .95 : lethal ? .544444 : midair ? 1.965 : 1.2;
+    // A dead dummy keeps the living slide and cutoff. Only the caveman
+    // corpse uses the old .95 travel and low-speed floor hop.
+    const dTravel = midair ? 3.89 : 2.185;
+    check(`${label}: profile travel`, Math.abs(c.dx - cTravel) < 1e-4 && Math.abs(d.dx - dTravel) < 1e-4);
+  }
+  // In midair the initial pre-hit height also contributes to the recorded peak.
+  check(`${label}: profile rise`, Math.abs(c.rise - (corpse ? .45 : midair ? .36 : .245)) < 1e-4 &&
+    Math.abs(d.rise - .45) < 1e-4);
+  check(`${label}: endY matches`, Math.abs(c.endY - d.endY) < 1e-4, `c=${c.endY.toFixed(4)} d=${d.endY.toFixed(4)}`);
+  check(`${label}: floor bounce per profile`, c.bouncedUp === (midair || corpse || lethal) && d.bouncedUp === midair, `c=${c.bouncedUp} d=${d.bouncedUp}`);
+  if (opts?.checkRight) {
+    check(`${label}: both rebound, dummy travels farther from wall`, d.endRight < c.endRight && c.endRight < 42,
       `cRight=${c.endRight.toFixed(4)} dRight=${d.endRight.toFixed(4)}`);
   }
+}
+
+// Check stun at contact as the player has recovered before the final step.
+function assertDamageSplit(label: string, c: RunResult, d: RunResult) {
+  check(`${label}: separate stun, caveman damaged+bleeds, dummy untouched`,
+    c.stunAtHit === 6 && d.stunAtHit === 25 * DT && d.stunT === 0 && c.stunT > 0 && c.hp === 2 && d.hp === 3 &&
+    c.alive && d.alive && c.bloodCount > 0 && d.bloodCount === 0,
+    `cStun=${c.stunT.toFixed(2)} dStun=${d.stunT.toFixed(2)} cHp=${c.hp} dHp=${d.hp} cAlive=${c.alive} dAlive=${d.alive} cBlood=${c.bloodCount} dBlood=${d.bloodCount}`);
 }
 
 // --- Case 1: Open ground ---
@@ -126,7 +155,9 @@ function assertParity(label: string, c: RunResult, d: RunResult, opts?: { checkR
   const c = runScenario('caveman', setup);
   const d = runScenario('dummy', setup);
   assertParity('open ground', c, d);
-  check('open ground: rises ~0.5 block and moves ~3 blocks', c.rise >= 0.4 && c.rise <= 0.55 && c.dx >= 2.6 && c.dx <= 3.4,
+  assertDamageSplit('open ground', c, d);
+  check('open ground: 0.075 on each axis replaces the old 0.5 rise and 3-block push',
+    Math.abs(c.rise - .245) < .001 && Math.abs(c.dx - 1.2) < .001,
     `rise=${c.rise.toFixed(2)} dx=${c.dx.toFixed(2)}`);
 }
 
@@ -140,8 +171,9 @@ function assertParity(label: string, c: RunResult, d: RunResult, opts?: { checkR
   const c = runScenario('caveman', setup);
   const d = runScenario('dummy', setup);
   assertParity('wall behind', c, d, { checkRight: true });
-  check('wall behind: both pop up ~0.5 block and do not pass wall',
-    c.rise >= 0.4 && c.rise <= 0.55 && d.rise >= 0.4 && d.rise <= 0.55 && c.endRight <= 42 + 1e-4 && d.endRight <= 42 + 1e-4,
+  assertDamageSplit('wall behind', c, d);
+  check('wall behind: both pop up and do not pass wall',
+    Math.abs(c.rise - .245) < .001 && d.rise >= 0.4 && d.rise <= 0.55 && c.endRight <= 42 + 1e-4 && d.endRight <= 42 + 1e-4,
     `cRise=${c.rise.toFixed(2)} dRise=${d.rise.toFixed(2)} cRight=${c.endRight.toFixed(3)} dRight=${d.endRight.toFixed(3)}`);
 }
 
@@ -155,7 +187,8 @@ function assertParity(label: string, c: RunResult, d: RunResult, opts?: { checkR
   const c = runScenario('caveman', setup);
   const d = runScenario('dummy', setup);
   assertParity('midair', c, d);
-  check('midair: travels ~5 blocks', c.dx >= 4.5 && c.dx <= 5.5, `dx=${c.dx.toFixed(2)}`);
+  assertDamageSplit('midair', c, d);
+  check('midair: weighted launch replaces 5-block push', Math.abs(c.dx - 1.965) < .001, `dx=${c.dx.toFixed(2)}`);
 }
 
 // --- Case 4: Already stunned ---
@@ -171,9 +204,9 @@ function assertParity(label: string, c: RunResult, d: RunResult, opts?: { checkR
   check('already stunned: no damage and no blood', c.hp === 2 && d.hp === 2 && c.bloodCount === 0 && d.bloodCount === 0);
 }
 
-// --- Case 5: Killing hit ---
+// --- Case 5: Killing hit — caveman dies, dummy only stunned ---
 {
-  console.log('Case 5: killing hit parity');
+  console.log('Case 5: killing hit (caveman dies, dummy survives stunned)');
   const setup = (_eng: Engine, t: Target) => {
     t.x = 32 * TILE; t.y = FLOOR_Y; t.onGround = true; t.hp = 1;
     return { playerX: 30.8 * TILE, frames: 120 };
@@ -181,7 +214,10 @@ function assertParity(label: string, c: RunResult, d: RunResult, opts?: { checkR
   const c = runScenario('caveman', setup);
   const d = runScenario('dummy', setup);
   assertParity('killing hit', c, d);
-  check('killing hit: both dead with blood and arc', !c.alive && !d.alive && c.bloodCount > 0 && c.rise >= 0.4);
+  check('killing hit: caveman dies with blood, dummy stays alive stunned without damage or blood',
+    !c.alive && c.hp === 0 && c.bloodCount > 0 &&
+    d.alive && d.hp === 1 && d.stunAtHit === 25 * DT && d.stunT === 0 && d.bloodCount === 0,
+    `cAlive=${c.alive} cHp=${c.hp} cBlood=${c.bloodCount} dAlive=${d.alive} dHp=${d.hp} dStun=${d.stunT.toFixed(2)} dBlood=${d.bloodCount}`);
 }
 
 // --- Case 6: Corpse ---
@@ -194,7 +230,7 @@ function assertParity(label: string, c: RunResult, d: RunResult, opts?: { checkR
   const c = runScenario('caveman', setup);
   const d = runScenario('dummy', setup);
   assertParity('corpse', c, d);
-  check('corpse: pushed with bounce and no blood', !c.alive && !d.alive && c.dx >= 2.6 && c.bloodCount === 0);
+  check('corpse: pushed with bounce and no blood', !c.alive && !d.alive && Math.abs(c.dx - .95) < .001 && c.bouncedUp && c.bloodCount === 0 && d.bloodCount === 0);
 }
 
 // --- Case 7: Dead dummy stays on ONE still frame over 2 seconds of resting (+ one airborne frame) ---

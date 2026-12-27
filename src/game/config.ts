@@ -1,6 +1,70 @@
 // All tunable values live here. Speeds marked "estimate" are starting values.
+// Phase 1 experiment summary supplied separately. 0.150 was harmless on each
+// axis. The strict cutoffs and 15 protected frames are provisional design values.
+const standardContact = {
+  minVxTilesPerFrame: 0.15,
+  minVyTilesPerFrame: 0.15,
+  invincibilityFrames: 15,
+};
+const standardImpact = {
+  ...standardContact,
+  damage: 1,
+  stunFrames: 120,
+  // Supplied player measurements specify both velocity components.
+  // The separate corpse gain remains a design setting, independent of weight.
+  knockbackXScale: 0.8,
+  corpseKnockbackXScale: 1,
+  knockbackUpTilesPerFrame: 0.1,
+};
+export type ObjectImpact = typeof standardImpact;
+
+// Thrown-object response. Friction is the loss of horizontal speed (tiles/frame)
+// per grounded frame. Restitution applies to the normal component only.
+// The old 0.3 tiles/sec per tick equals 0.005 tiles/frame per tick.
+const itemMotion = {
+  wallElasticity: 0.5,
+  floorElasticity: 0.5,
+  ceilingElasticity: 0,
+  friction: 0.005,
+  airDragTilesPerSec2: 0,
+  maxBounces: 1,
+  minBounceVyTilesPerSec: 0,
+  maxBounceVyTilesPerSec: Infinity,
+  weightedBounce: false,
+  breakOnImpact: false,
+};
+
+// Measured axis factors. Ceiling response beyond rocks and cavemen and
+// the following-step timing of floor friction beyond rocks and bombs are generalisations.
+const projectileMotion = {
+  ...itemMotion, weightedBounce: true, maxBounces: Infinity,
+  wallElasticity: 0.25, floorElasticity: 0.5, ceilingElasticity: 0.5,
+};
+
+// Loose items retain their previous deceleration, independent of whip tuning.
+const looseMotion = { groundFrictionTilesPerSec2: 20, airDragTilesPerSec2: 20 };
+const rockFriction = 0.04; // PHYSICS_TEST_LOG.md:40-42
+
+// Retain the game's small, capped hop and slide for thrown bodies (estimates).
+const bodyMotion = {
+  ...itemMotion,
+  weight: 1, elasticity: 1, // provisional corpse only
+  airDragTilesPerSec2: 3,
+  friction: 0.01, // 36 tiles/sec²
+  minBounceVyTilesPerSec: 7,
+  floorElasticity: 0.175,
+  maxBounceVyTilesPerSec: 3.3,
+};
+
 export const CONFIG = {
   tile: 64, // px per tile; 1 tile = player height
+  ownership: {
+    // Design default for an unmeasured case: replace stale credit on launch.
+    clearOnOwnerlessLaunch: true,
+  },
+  impactDebug: {
+    eventLimit: 5, panelWidth: 922, lineHeight: 18, padding: 10, fontPx: 13,
+  },
 
   // Camera: visible area exactly 20 x 11.25 tiles (16:9), scaled to window,
   // black bars elsewhere. Never shows more level.
@@ -54,9 +118,17 @@ export const CONFIG = {
   // Official ENT_TYPE_MONS_CAVEMAN physics from Spelunky 2 entities.json
   cavemanWalkSpeed: 1.2,      // max_speed 0.02 tiles/frame * 60
   cavemanChargeSpeed: 4.5,    // max_speed 0.02 * sprint_factor 3.75 * 60
-  cavemanElasticity: 0.5,     // floor bounce restitution on landing
-  cavemanBounceMinVy: 2.5,    // tiles/sec threshold to stop micro-bouncing (estimate)
+  corpseElasticity: 0.5,     // legacy loose corpse response
+  corpseBounceMinVy: 2.5,    // tiles/sec threshold to stop micro-bouncing (estimate)
   cavemanSightTiles: 6,       // horizontal line-of-sight range when facing player
+  // Body Impact Lab v3.1 recovered caveman contact, as supplied.
+  cavemanContact: {
+    damage: 1, knockbackXTilesPerFrame: 0.20, upTilesPerFrame: 0.10,
+    stunFrames: 0, invincibilityFrames: 80,
+    // Provisional: integrate the horizontal kick once before normal input
+    // can replace it. No control lock or stun timer is added.
+    impulseFrames: 1,
+  },
 
   // Official ENT_TYPE_CHAR_* animations from Spelunky 2 entities.json (char_cyan.png, 16x16 grid)
   playerWhipCells: [[0, 4], [1, 4], [2, 4], [3, 4], [4, 4], [5, 4]] as const, // key 19, 6 frames
@@ -104,11 +176,25 @@ export const CONFIG = {
     stunWake: '/sounds/stun_wake_01.wav',
     jump: '/sounds/player_jump04.wav',
     ledgeGrab: '/sounds/grab_ledge_solid_01.wav',
+    bombExplode: '/sounds/explosion_a01_limit.wav',
+    throw: '/sounds/classic_throw.wav',
+    damage: [
+      '/sounds/blood_splurt01.wav',
+      '/sounds/blood_splurt02.wav',
+      '/sounds/blood_splurt03.wav',
+      '/sounds/blood_splurt04.wav',
+      '/sounds/blood_splurt05.wav',
+    ],
+    pickupRock: '/sounds/pick_up_rock.wav',
+    pickupPot: '/sounds/pick_up_pot.wav',
+    pickupCrate: '/sounds/pick_up_crate.wav',
+    pickupBomb: '/sounds/pick_up_bomb.wav',
+    pickupBody: '/sounds/pick_up_body.wav',
   },
 
   player: {
-    widthTiles: 0.5, // estimate
-    heightTiles: 1.0,
+    widthTiles: 0.55, // hitbox width (Spelunky 2 trace)
+    heightTiles: 0.7, // hitbox height, bottom on the floor (Spelunky 2 trace)
     crouchHeightTiles: 0.5, // estimate
     walkSpeed: 4.35, // tiles/sec (estimate)
     runSpeed: 8.7, // tiles/sec (estimate)
@@ -122,6 +208,8 @@ export const CONFIG = {
     crawlAnimFps: 8, // crawl cycle frames 22-28 (estimate)
     // Official ENT_TYPE_CHAR jump = 0.18 tiles per 1/60 s frame (entities.json).
     jumpVelocityTilesPerFrame: 0.18031,
+    ledgeJumpVelocityTilesPerFrame: 0.16, // Overlunky-measured hang jump launch
+    ledgeHangDepthTiles: 0.7, // Overlunky-measured hang position below ledge top
     jumpCutPerFrame: 0.8, // vy multiplier each airborne rising frame without Space held
     spriteBoxTiles: 1.3, // sprite drawn this many tiles tall, feet anchored (estimate)
     holdFrame: 43, // official "Hold" pose — char_cyan.png 'holding' tile (row 2, col 11); entities.json key 1
@@ -138,6 +226,10 @@ export const CONFIG = {
     rockHeldLiftTiles: 0.08, // held rock bottom lowered about 0.5 tile into the hands
     rockHeldSizeOfSpriteHeight: 0.33,
     rockHeldForwardOfSpriteHeight: 0.35,
+    heldItemToolDefaults: {
+      rock: { xPx: -12, yPx: -7, sizePx: 27.46 },
+      bomb: { xPx: 0, yPx: 25, sizePx: 80 },
+    },
     putdownGapTiles: 0.3, // gap between player edge and put-down spot
     putdownStun: 0.5,     // seconds an awake friendly (dummy) stays stunned after put down
     breakFreeVx: 1.5,     // tiles/sec a freed caveman is shoved (estimate)
@@ -149,56 +241,127 @@ export const CONFIG = {
     releaseForwardTiles: 0.25,
     releaseVxTilesPerUpdate: 0.08,
     releaseVyUpTilesPerUpdate: 0.04,
-    gravityTilesPerUpdate: 0.01,
+    // Legacy unmeasured corpse put-down only.
     bounceImpactTilesPerUpdate: 0.095,
     bounceUpwardSpeedScale: 0.5,
     bounceHorizontalSpeedScale: 0.5,
-    groundFrictionTilesPerUpdate: 0.04,
+    groundFrictionTilesPerUpdate: rockFriction,
+  },
+
+  // Lit bombs use the shared thrown-object flight/collision code.
+  bomb: {
+    ...projectileMotion, weight: 1, friction: 0.015, elasticity: 1,
+    contact: { ...standardContact }, // shared gates, separate direct-hit response in throwing
+    widthTiles: 0.4, heightTiles: 0.4, // Bomb Physics Lab v1.0 collision box
+    spriteSizeTiles: 1.25, // original ENT_TYPE_ITEM_BOMB artwork scale
+    // Native K only. Tiles per 60 Hz frame, positive Y up.
+    nativeLaunch: {
+      vx: 0.23, forward: 0.15, up: 0.30, down: -0.15,
+      centerAboveFeetTiles: 0.55, // 0.35 clearance plus 0.20 bomb half-height
+      // Measured stationary facing right. Mirror for left and keep fixed while crawling.
+      crouch: { vx: 0.15, vy: -0.075, lowerByTiles: 0.25 },
+    },
+    fuseSeconds: 2.5,
+    fuseExpiryEpsilonSeconds: 1e-12, // rounding guard for fixed-step countdown
+    flashFastLastSeconds: 0.5,
+    flashSlowIntervalSeconds: 0.25, // approved estimate
+    flashFastIntervalSeconds: 0.06, // approved estimate
+    itemCells: [[0, 5], [1, 5]] as const, // normal/red bomb cells with matching alpha bounds
+    itemBottomPadPx: [28, 28] as const, // measured transparent pixels below the two bomb cells
+    itemVisibleCenterPx: [63, 65] as const, // center of their shared opaque bounds in items.png
+    rotationRadiusTiles: 0.625, // original visual rolling radius
+    blastRadiusTiles: 2,       // square half-extent; official ENT_TYPE_FX_EXPLOSION is 4x4 tiles, "radius ~2 tiles" (spelunky.wiki 2:Bomb)
+    blastDamage: 11,           // 10 explosive + 1 fire (spelunky.wiki 2:Bomb); power bomb variant would be 3 tiles / 20 damage
+    blastImpulse: {
+      distanceOrigin: 3, divisor: 9, // horizontal tiles/frame = (3 - distance) / 9
+      sampleDistance: 1,
+      upAtSample: { rock: 0.249, caveman: 0.206, dummy: 0.206 },
+      fallbackUpTilesPerSecond: 6, // prior estimate for all other geometry
+    },
+    explosionSheetUrl: '/textures/items/fx_explosion.png',
+    explosionCellPx: 256,
+    explosionFrameCount: 16, // official ENT_TYPE_FX_EXPLOSION
+    explosionFrameIntervalUpdates: 2,
+    explosionSizeTiles: 4,
+    // Hanging releases measured from the requested bomb targets. Values are
+    // tiles per 1/60 s update; thrown bomb gravity remains 0.01 tiles/update².
+    hangingRelease: {
+      forwardVxTilesPerUpdate: 0.057,
+      forwardUpVyTilesPerUpdate: 0.134,
+      upVyTilesPerUpdate: 0.283,
+      downForwardVxTilesPerUpdate: 0.042,
+      downVyTilesPerUpdate: 0.167,
+    },
+  },
+
+  // Phase 3 measurements supplied by the user. Weight scales the base
+  // throw and vertical restitution, never inherited momentum or impact damage.
+  bounceCutoff: 0.105, // provisional midpoint of the 0.100–0.110 interval
+  objectPhysics: {
+    rock: { ...projectileMotion, weight: 1, friction: rockFriction, elasticity: 1, impact: { ...standardImpact } },
+    dummy: { ...projectileMotion, weight: 1, friction: 0.015, elasticity: 1, impact: { ...standardImpact } },
+    caveman: { ...projectileMotion, weight: 0.75, friction: 0.015, elasticity: 0.5, impact: { ...standardImpact } },
+    // Unmeasured crate and pot responses keep legacy axis coefficients
+    // and friction. Their elasticity multiplier defaults to neutral.
+    pot: { ...itemMotion, weight: 1, elasticity: 1, loose: { ...looseMotion }, breakOnImpact: true, impact: { ...standardImpact } },
+    crate: { ...itemMotion, weight: 0.75, elasticity: 1, loose: { ...looseMotion }, impact: { ...standardImpact } },
+    corpse: { ...bodyMotion, impact: { ...standardImpact } },
   },
 
   throwing: {
+    // Tiles/frame, positive up, before the first movement step.
+    base: { vx: 0.23, forward: 0.12, up: 0.24, down: -0.12 },
+    // Legacy direct bomb hits only. Other projectiles use objectPhysics.
     damage: 1,
     throwerStunSeconds: 3,
     knockbackDistanceTiles: 3, // estimate: total travel after impact under existing body air/floor friction
     knockbackHeightTiles: 0.5, // estimate: small upward arc for living targets
-    bounceElasticity: 0.5, // estimate; Modlunky items list elasticity 1.0 (crate 20645, pot 24263, rock 25146), meaning unknown here
-    floorFrictionTilesPerUpdate: 0.3, // estimate: subtract this many tiles/sec from vx each grounded update; Modlunky lists friction 0.04 (crate 20646, pot 24264, rock 25147), meaning unknown here
-    corpsePushSpeedScale: 1.3, // estimate: with body physics, a standing rock throw pushes a corpse about 5 tiles
-    corpsePushUpVyTilesPerSecond: 5, // estimate: small upward arc on corpse hits
-    rock: {
-      standForwardVx: 10.9,
-      jumpForwardVx: 10.0,
-      runForwardVx: 8.3,
-      runJumpForwardVx: 11.0,
-      standUpVx: 10.4,
-      jumpUpVx: 10.4,
-      runJumpUpVx: 5.8,
-      upVy: 16,
-      forwardUpVy: 6,
-      maxBounces: 1,
-    },
+    corpsePushSpeedScale: 1.3, // legacy bomb-to-corpse speed scale
+    corpsePushUpVyTilesPerSecond: 5, // shared small upward arc on corpse hits
     body: {
-      speedScale: 0.9, // estimate: lower launch speed; shorter flight keeps total distance near 78% of the rock W+J throw
-      heightScale: 0.85, // estimate: body jump + up throw reaches about 7 tiles
-      maxBounces: 1,
+      // Legacy launch estimates (tiles/sec) retained only for unmeasured corpses.
+      standForwardVx: 10.0,
+      jumpForwardVx: 10.5,
+      runForwardVx: 8.5,
+      runJumpForwardVx: 11.0,
+      standUpVx: 10.7,
+      jumpUpVx: 11.9,
+      runJumpUpVx: 12.15,
+      upVy: 10.55,
+      jumpUpVy: 12.0,       // upward launch while jumping (estimate)
+      runJumpUpVy: 11.5,    // upward launch while running-jumping (estimate)
+      forwardUpVy: 5.19,
+      downVy: 4.81,            // downward throw launch speed while airborne
+      downForwardVx: 9.5,      // horizontal launch for down throws (estimate)
+      runDownForwardVx: 7.5,   // down-throw launch while running (estimate)
+      // Measured transfer from a thrown body to a loose object.
+      propPushSpeedScale: 0.8,
+      propPushUpTilesPerFrame: 0.10,
+      // Direct body-to-bomb contacts retain the previous impulse.
+      bombPushSpeedScale: 1,
+      bombPushUpTilesPerSecond: 2,
       dummyRecoveryStunSeconds: 1,
     },
   },
 
   noGrabTime: 0.5, // sec after S+Space drop before ledge re-grab (estimate)
 
-  // Physics (estimates; rope/bomb values come later).
-  gravity: 36, // tiles/sec^2
+  gravity: 36, // tiles/sec² = 0.01 tiles/frame² at 60 Hz
+  debugGrid: {
+    tileSizeTiles: 1,
+    roomWidthTiles: 10,
+    roomHeightTiles: 8,
+  },
   maxFallSpeed: 25, // tiles/sec
 
   spawnTileX: 47, // next to the dummy (dummyTileX) for quick whip testing
   dummyTileX: 48,
 
-  // Test objects spawned on the flat floor (row groundTopRow).
+  // Test objects spawned on the flat floor (row groundTopRow), next to spawn.
   testCavemanTileX: 32,
-  testPotTileX: 5,
-  testCrateTileX: 6.2,
-  testRockTileX: 3.5,
+  testPotTileX: 49.5,
+  testCrateTileX: 51.5,
+  testRockTileX: 40.5,
   spawnRockTileX: 46.7, // overlaps the player's spawn edge for immediate pickup testing
 
   // Whip & combat. Exact requested values are unmarked; tuning values are marked "estimate".
@@ -206,8 +369,8 @@ export const CONFIG = {
     damage: 1,
     cavemanHp: 3,
     dummyHp: 4,
-    cavemanWidthTiles: 0.6,  // estimate
-    cavemanHeightTiles: 0.9, // estimate
+    cavemanWidthTiles: 0.7,  // hitbox width (Spelunky 2 trace)
+    cavemanHeightTiles: 0.87, // hitbox height (Spelunky 2 trace)
     potSizeTiles: 0.65,      // estimate
     crateSizeTiles: 0.85,    // estimate
     rockSizeTiles: 0.45,     // estimate
@@ -227,14 +390,11 @@ export const CONFIG = {
     fwdTopTiles: 0.95,     // height above feet
     fwdBottomTiles: 0.1,   // bottom height above feet
 
-    // Knockback distances & pop height (easy-to-edit constants in tiles).
-    knockbackGroundTiles: 3,
-    knockbackAirTiles: 5,
-    knockbackHeightTiles: 0.5,
-    stunDuration: 6,       // sec (exact requested duration)
-    groundFriction: 20,    // tiles/sec^2 deceleration for grounded enemies & loose objects (estimate)
-    airDrag: 20,           // tiles/sec^2 horizontal decel in midair (estimate; matches groundFriction so arc stops at ~3 or ~5 tiles)
-    rockPushSpeed: 8,      // tiles/sec push velocity on loose objects (estimate)
+    impulseTilesPerFrame: 0.10, // each axis, scaled by target weight
+    playerStunFrames: 25, // clean whip sample, no player damage
+    stunDuration: 6,       // enemy whip stun and legacy direct bomb hits (seconds)
+    groundFriction: 20,    // legacy corpse deceleration in tiles/sec²
+    airDrag: 20,           // legacy corpse drag and direct bomb-hit tuning
 
     // Whipping while hanging flings the player off the ledge (estimates).
     ledgeFlingVx: 3.5,     // tiles/sec away from wall

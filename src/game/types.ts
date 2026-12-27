@@ -6,7 +6,7 @@ export const PLAYER_H = CONFIG.player.heightTiles * TILE;
 
 export type WhipPhase = 'none' | 'back' | 'forward';
 export type ActorKind = 'player' | 'dummy' | 'npc';
-export type PropKind = 'pot' | 'crate' | 'rock';
+export type PropKind = 'pot' | 'crate' | 'rock' | 'bomb';
 export type SoundEvent =
   | 'whip'
   | 'whipHit'
@@ -16,7 +16,15 @@ export type SoundEvent =
   | 'enemyDie'
   | 'stunWake'
   | 'jump'
-  | 'ledgeGrab';
+  | 'ledgeGrab'
+  | 'bombExplode'
+  | 'throw'
+  | 'damage'
+  | 'pickupRock'
+  | 'pickupPot'
+  | 'pickupCrate'
+  | 'pickupBomb'
+  | 'pickupBody';
 
 export interface Rect {
   x: number;
@@ -25,8 +33,12 @@ export interface Rect {
   h: number;
 }
 
+interface MovementAttribution {
+  ownerId: number | null; // transient, including while carried
+}
+
 // x, y = bottom-left corner of the player's feet (pixels).
-export interface PlayerState {
+export interface PlayerState extends MovementAttribution {
   id: number;
   kind: ActorKind;
   x: number;
@@ -51,6 +63,7 @@ export interface PlayerState {
   maxHp: number;
   alive: boolean;
   stunT: number;
+  impactInvincibilityFrames: number; // fixed steps, independent of stunT (seconds)
   whipT: number; // remaining time in current whip swing (0 = inactive)
   whipCd: number; // remaining cooldown after swing
   whipHits: Set<number>; // entity IDs already hit by the current swing
@@ -61,7 +74,7 @@ export interface PlayerState {
 }
 
 // x, y = bottom-left corner of feet (pixels).
-export interface EnemyState {
+export interface EnemyState extends MovementAttribution {
   id: number;
   kind: 'caveman';
   x: number;
@@ -78,12 +91,14 @@ export interface EnemyState {
   maxHp: number;
   alive: boolean;
   stunT: number;
+  impactInvincibilityFrames: number;
   charging: boolean;
   animT: number;
 }
 
 // x, y = bottom-left corner (pixels).
-export interface PropState {
+export interface PropState extends MovementAttribution {
+  damageSourceId: number | null; // persistent planter for a lit bomb
   id: number;
   kind: PropKind;
   x: number;
@@ -96,6 +111,25 @@ export interface PropState {
   h: number;
   onGround: boolean;
   alive: boolean;
+  fuseT?: number; // remaining lit-bomb fuse time in seconds
+  rotation?: number; // visual bomb rotation in canvas radians
+}
+
+export type Movable = PlayerState | EnemyState | PropState;
+
+// The co-op dummy and player share the same material and impact profile.
+export function projectileProfile(body: Movable) {
+  if ('hp' in body && !body.alive && body.kind === 'caveman') return CONFIG.objectPhysics.corpse;
+  const kind = body.kind === 'npc' || body.kind === 'player' ? 'dummy' : body.kind;
+  return kind === 'bomb' ? CONFIG.bomb : CONFIG.objectPhysics[kind];
+}
+
+export function isImpactBody(entity: Movable): entity is PlayerState | EnemyState {
+  return 'hp' in entity && entity.kind !== 'npc' && (!entity.alive || entity.stunT > 0);
+}
+
+export function atRest(entity: Movable) {
+  return entity.onGround && entity.vx === 0 && entity.vy === 0;
 }
 
 // x, y = center of the blood droplet (pixels).

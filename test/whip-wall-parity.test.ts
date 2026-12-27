@@ -1,7 +1,5 @@
-// Whip wall parity: player flush against the under-platform block whips a
-// target that overlaps, sits near, or sits far on the open side. The caveman
-// and the dummy must get the same knockback (direction, distance, height, stun)
-// for every combination of wall side, facing, and target spot.
+// Formerly equal launches and arcs. Phase 3 measures 0.075 for the
+// caveman and 0.100 for the dummy, directed away from the attacker's centre.
 // Run: npx rolldown test/whip-wall-parity.test.ts --platform node -o test/.build/whip-wall-parity.test.mjs && node test/.build/whip-wall-parity.test.mjs
 
 import { Engine, getWhipPhase } from '../src/game/engine';
@@ -27,6 +25,7 @@ type WallSide = 'left' | 'right';
 type Spot = 'overlap' | 'near' | 'far';
 
 interface RunResult {
+  rebound?: number;
   hitVX: number;
   hitVY: number;
   phase: string;
@@ -34,6 +33,7 @@ interface RunResult {
   rise: number; // tiles popped up
   endY: number;
   stunT: number;
+  grounded: number;
   hp: number;
   alive: boolean;
 }
@@ -64,18 +64,23 @@ function runScenario(which: Which, wall: WallSide, facing: 1 | -1, spot: Spot): 
   }
   t.y = FLOOR_Y; t.vx = 0; t.vy = 0; t.onGround = true; t.hp = 3; t.alive = true;
   // Freeze both targets so the caveman's patrol AI can't drift into a different
-  // whip phase before contact; the already-stunned path still runs applyKnockback.
+  // whip phase before contact. Already-stunned targets still receive the impulse.
   t.stunT = 6;
   eng.blood.length = 0;
 
   let hitX: number | null = null;
   let hitY: number | null = null;
   let minY = t.y;
-  const res: RunResult = { hitVX: 0, hitVY: 0, phase: '?', dx: 0, rise: 0, endY: 0, stunT: 0, hp: 0, alive: true };
+  const res: RunResult = { hitVX: 0, hitVY: 0, phase: '?', dx: 0, rise: 0, endY: 0, stunT: 0, grounded: 0, hp: 0, alive: true };
 
   eng.setKey('KeyJ', true);
   for (let i = 0; i < 180; i++) {
+    const incoming = t.vx;
+    // Stun only counts down on grounded physics frames; count them pre-update
+    // because tickStun reads the onGround left over from the previous step.
+    if (t.onGround) res.grounded++;
     eng.update(DT);
+    if (hitX !== null && incoming * t.vx < 0) res.rebound = -t.vx / incoming;
     if (i === 0) eng.setKey('KeyJ', false);
     if (hitX === null && p.whipHits.size > 0) {
       hitX = t.x; hitY = t.y;
@@ -92,14 +97,27 @@ function runScenario(which: Which, wall: WallSide, facing: 1 | -1, spot: Spot): 
 
 function assertParity(label: string, c: RunResult, d: RunResult) {
   check(`${label}: was hit`, c.hitVX !== 0 || c.hitVY !== 0, `c vx=${c.hitVX} vy=${c.hitVY}`);
-  check(`${label}: hit vx matches (caveman=${c.hitVX.toFixed(0)}, dummy=${d.hitVX.toFixed(0)})`,
-    Math.abs(c.hitVX - d.hitVX) < 1e-4, `c=${c.hitVX} d=${d.hitVX}`);
-  check(`${label}: hit vy matches`, Math.abs(c.hitVY - d.hitVY) < 1e-4, `c=${c.hitVY} d=${d.hitVY}`);
-  check(`${label}: dx matches (caveman=${c.dx.toFixed(3)}, dummy=${d.dx.toFixed(3)})`,
-    Math.abs(c.dx - d.dx) < 1e-4, `c=${c.dx.toFixed(4)} d=${d.dx.toFixed(4)}`);
-  check(`${label}: rise matches`, Math.abs(c.rise - d.rise) < 1e-4, `c=${c.rise.toFixed(4)} d=${d.rise.toFixed(4)}`);
+  const away = label.startsWith('wall=left') ? 1 : -1;
+  // In flush overlap the wider caveman's centre is on the open side.
+  // The dummy's centre coincides with the player, so facing breaks the tie.
+  const intoWall = label.endsWith('toward overlap');
+  check(`${label}: weighted horizontal impulse`,
+    Math.abs(c.hitVX * DT / TILE - away * .075) < 1e-8 &&
+    Math.abs(d.hitVX * DT / TILE - (intoWall ? -away : away) * .1) < 1e-8);
+  check(`${label}: weighted vertical impulse`,
+    Math.abs(c.hitVY * DT / TILE + .075) < 1e-8 && Math.abs(d.hitVY * DT / TILE + .1) < 1e-8);
+  check(`${label}: weighted travel and rebound`, Math.abs(c.dx * away - 1.2) < 1e-4 &&
+    Math.abs(d.dx * away - (intoWall ? .46 : 2.185)) < 1e-4 &&
+    c.rebound === undefined && d.rebound === (intoWall ? .25 : undefined));
+  check(`${label}: weighted rise`, Math.abs(c.rise - .245) < 1e-4 && Math.abs(d.rise - .45) < 1e-4);
   check(`${label}: endY matches`, Math.abs(c.endY - d.endY) < 1e-4, `c=${c.endY.toFixed(4)} d=${d.endY.toFixed(4)}`);
-  check(`${label}: stunT matches`, Math.abs(c.stunT - d.stunT) < 1e-4, `c=${c.stunT.toFixed(4)} d=${d.stunT.toFixed(4)}`);
+  // Measured S2 rule: stun_timer freezes while airborne, so the two bodies
+  // keep different remainders after different arcs. Both started at 6s and
+  // only lose one frame per grounded step.
+  check(`${label}: stunT frozen while airborne`,
+    Math.abs(c.stunT - (6 - c.grounded * DT)) < 1e-6 &&
+    Math.abs(d.stunT - (6 - d.grounded * DT)) < 1e-6,
+    `c=${c.stunT.toFixed(4)}/${c.grounded}g d=${d.stunT.toFixed(4)}/${d.grounded}g`);
   check(`${label}: hp/alive match`, c.hp === d.hp && c.alive === d.alive, `c=${c.hp}/${c.alive} d=${d.hp}/${d.alive}`);
 }
 
@@ -116,7 +134,7 @@ for (const wall of walls) {
       const d = runScenario('dummy', wall, facing, spot);
       assertParity(label, c, d);
       // Sanity: the target must actually have been launched (hit registered).
-      check(`${label}: launched airborne`, c.rise >= 0.4, `rise=${c.rise.toFixed(2)}`);
+      check(`${label}: launched airborne`, c.rise >= 0.245 - 1e-8 && d.rise >= .45 - 1e-8, `rise=${c.rise.toFixed(2)}`);
     }
   }
 }

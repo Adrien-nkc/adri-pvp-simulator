@@ -71,7 +71,7 @@ function jumpAndTrack(
   const res = jumpAndTrack(eng, 0.8);
   check('hangs automatically without pressing D', res.everHung && p.hanging, `hanging=${p.hanging} y=${p.y.toFixed(1)}`);
   check('hangDir is +1 (right wall)', p.hangDir === 1, `hangDir=${p.hangDir}`);
-  check('snapped to ledge height', Math.abs(p.y - (PILLAR_TOP_Y + 0.6 * TILE)) < 1e-6, `y=${p.y}`);
+  check('snapped to ledge height', Math.abs(p.y - (PILLAR_TOP_Y + CONFIG.player.ledgeHangDepthTiles * TILE)) < 1e-6, `y=${p.y}`);
 }
 
 // --- Case 2: Touching right side of 2-block pillar, facing it, Space only ---
@@ -81,7 +81,7 @@ function jumpAndTrack(
   const res = jumpAndTrack(eng, 0.8);
   check('hangs automatically without pressing A', res.everHung && p.hanging, `hanging=${p.hanging} y=${p.y.toFixed(1)}`);
   check('hangDir is -1 (left wall)', p.hangDir === -1, `hangDir=${p.hangDir}`);
-  check('snapped to ledge height', Math.abs(p.y - (PILLAR_TOP_Y + 0.6 * TILE)) < 1e-6, `y=${p.y}`);
+  check('snapped to ledge height', Math.abs(p.y - (PILLAR_TOP_Y + CONFIG.player.ledgeHangDepthTiles * TILE)) < 1e-6, `y=${p.y}`);
 }
 
 // --- Case 3: Holding A or D into the wall still hangs ---

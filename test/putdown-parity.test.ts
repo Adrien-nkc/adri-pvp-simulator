@@ -57,6 +57,7 @@ function setupDrop(kind: 'rock' | 'dummy' | 'stunned caveman' | 'corpse', facing
   if ('human' in item) { item.alive = true; item.stunT = 5; }
 
   eng.setKey('KeyS', true);
+  eng.update(FIXED_DT); // establish crouch before the put-down
   eng.setKey('KeyJ', true);
   eng.update(FIXED_DT); // release update: update 0, no toss movement
   eng.setKey('KeyJ', false);
@@ -99,19 +100,46 @@ for (const facing of [1, -1] as const) {
       check(`${setup.label} ${kind} release bottom matches rock`, Math.abs(scenario.item.y - releaseBottomY) < 0.001);
       let hitWallWhileAirborne = false;
       let wallHitFrame = Number.POSITIVE_INFINITY;
+      // Phase 3 supersedes equal travel AFTER a floor hit. Check each
+      // measured profile's actual displacement and velocity on those steps.
+      // Leave the release and free-flight parity assertions intact.
+      let reachedFloor = false;
       for (let frame = 0; frame < 90; frame++) {
+        const { x, y: previousY, vx: previousVx, vy: previousVy } = scenario.item;
         scenario.eng.update(FIXED_DT);
-        trace.push({ x: scenario.item.x + scenario.item.w / 2, y: scenario.item.y });
-        if (setup.besideWall && !scenario.item.onGround && scenario.item.vx === 0) {
-          hitWallWhileAirborne = true;
+        const item = scenario.item;
+        trace.push({ x: item.x + item.w / 2, y: item.y });
+        reachedFloor ||= item.y === FLOOR_Y;
+        if (!setup.besideWall && kind !== 'corpse' && reachedFloor) {
+          const unit = TILE / FIXED_DT;
+          const friction = kind === 'rock' ? .04 : .015;
+          const loss = previousY === FLOOR_Y ? friction : 0;
+          const vx = Math.sign(previousVx) * Math.max(0, Math.abs(previousVx / unit) - loss);
+          const vy = previousVy / unit + .01;
+          const y = Math.min(FLOOR_Y, previousY + vy * TILE);
+          const retention = kind === 'stunned caveman' ? .1875 : .5;
+          const out = y < FLOOR_Y ? vy : vy > .105 ? -vy * retention : 0;
+          check(`${kind} post-contact x update ${frame + 1}`,
+            Math.abs((item.x - x) / TILE - vx) < 1e-7 && Math.abs(item.vx / unit - vx) < 1e-7);
+          check(`${kind} post-contact y update ${frame + 1}`,
+            Math.abs(item.y - y) < 1e-7 && Math.abs(item.vy / unit - out) < 1e-7);
+        }
+        // Previously every item stopped at the wall. Phase 2 measures a
+        // rebound for rocks and stunned bodies. Corpses keep the old stop.
+        if (setup.besideWall && !scenario.item.onGround && !Number.isFinite(wallHitFrame) &&
+            scenario.item.vx * facing <= 0) {
+          const coefficient = kind === 'corpse' ? 0 : kind === 'stunned caveman' ? 0.125 : 0.25;
+          hitWallWhileAirborne = Math.abs(scenario.item.vx + launchVx * coefficient) < 0.001;
           wallHitFrame = frame + 1;
         }
         if (scenario.item.onGround && scenario.item.vx === 0) break;
       }
+      check(`${kind} stops and releases ownership`, scenario.item.onGround &&
+        scenario.item.vx === 0 && scenario.item.ownerId === null);
       traces.set(kind, trace);
       wallHitFrames.set(kind, wallHitFrame);
       if (setup.besideWall) {
-        check(`${kind} stops horizontally against wall`, hitWallWhileAirborne,
+        check(`${kind} has expected response against wall`, hitWallWhileAirborne,
           `finalX=${scenario.item.x.toFixed(2)} vx=${scenario.item.vx}`);
       }
       if (kind === 'dummy') check('dummy remains alive with stun ticking', scenario.item.alive && 'stunT' in scenario.item && scenario.item.stunT > 0);
@@ -121,7 +149,10 @@ for (const facing of [1, -1] as const) {
 
     for (const kind of ['dummy', 'stunned caveman', 'corpse'] as const) {
       if (!setup.besideWall) {
-        samePath(traces.get('rock')!, traces.get(kind)!, `${setup.label}, facing ${facing}, ${kind}`);
+        const throughLanding = (path: Array<{ x: number; y: number }>) =>
+          kind === 'corpse' ? path : path.slice(0, path.findIndex(point => point.y === FLOOR_Y) + 1);
+        samePath(throughLanding(traces.get('rock')!), throughLanding(traces.get(kind)!),
+          `${setup.label}, facing ${facing}, ${kind}`);
       } else {
         const rockTrace = traces.get('rock')!;
         const bodyTrace = traces.get(kind)!;

@@ -23,6 +23,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       items: new Image(),
       blood: new Image(),
       bg: new Image(),
+      fxExplosion: new Image(),
     };
     images.player.src = SPRITE_URL;
     images.floor.src = CONFIG.floorSheetUrl;
@@ -31,6 +32,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     images.items.src = CONFIG.itemsSheetUrl;
     images.blood.src = CONFIG.blood.sheetUrl;
     images.bg.src = CONFIG.bgUrl;
+    images.fxExplosion.src = CONFIG.bomb.explosionSheetUrl;
     const sound = new SoundPlayer();
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);

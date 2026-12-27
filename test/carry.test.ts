@@ -111,11 +111,13 @@ function expectedX(p: PlayerState, e: AnyEntity): number {
     : 'kind' in e && e.kind === 'rock'
       ? CARRY.rockHeldForwardOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE
       : CARRY.itemFwdTiles * TILE;
-  return p.x + p.w / 2 + p.facing * fwd - e.w / 2;
+  const heldOffset = 'kind' in e && e.kind === 'rock' ? CONFIG.carry.heldItemToolDefaults.rock.xPx : 0;
+  return p.x + p.w / 2 + p.facing * fwd - e.w / 2 + p.facing * heldOffset;
 }
 function expectedY(p: PlayerState, e: AnyEntity): number {
   const lift = (isBody(e) ? CARRY.bodyLiftTiles : 'kind' in e && e.kind === 'rock' ? CARRY.rockHeldLiftTiles : CARRY.itemLiftTiles) * TILE;
-  return p.y - lift;
+  const heldOffset = 'kind' in e && e.kind === 'rock' ? CONFIG.carry.heldItemToolDefaults.rock.yPx : 0;
+  return p.y - lift + heldOffset;
 }
 
 // --- Case 1: pick up each prop kind, carry it, put it down ---
@@ -191,11 +193,8 @@ function expectedY(p: PlayerState, e: AnyEntity): number {
     pressJ(eng);
     check(`${kind}: put down`, p.held === null, `held=${p.held ? 'yes' : 'no'}`);
     if (kind === 'rock') {
-      const expectedCenterX = p.x + p.w / 2 + p.facing * CONFIG.putDownRock.releaseForwardTiles * TILE;
-      check('rock released at feet level', Math.abs(prop.y - p.y) < 0.001,
-        `y=${prop.y.toFixed(1)} feet=${p.y.toFixed(1)}`);
-      check('rock released 0.25 tile forward', Math.abs(prop.x + prop.w / 2 - expectedCenterX) < 0.001,
-        `cx=${(prop.x + prop.w / 2).toFixed(1)} expected=${expectedCenterX.toFixed(1)}`);
+      check('rock releases from its held position', Math.abs(prop.x - releaseX) < 0.001 && Math.abs(prop.y - releaseY) < 0.001,
+        `released=(${prop.x.toFixed(1)},${prop.y.toFixed(1)}) held=(${releaseX.toFixed(1)},${releaseY.toFixed(1)})`);
       check('rock starts with measured toss velocity', prop.vx !== 0 && prop.vy < 0,
         `vx=${prop.vx.toFixed(1)} vy=${prop.vy.toFixed(1)}`);
       for (let i = 0; i < 30 && (!prop.onGround || prop.vx !== 0); i++) eng.update(DT);

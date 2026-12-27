@@ -104,30 +104,27 @@ function runFor(eng: Engine, seconds: number) {
   check('survivor above is stunned', e.stunT > 0, `stunT=${e.stunT}`);
 }
 
-// --- Case 4: Grounded push (~3 blocks) and midair push (~5 blocks) ---
+// --- Case 4: 0.075 on both axes replaces the old 3/5-block estimates.
+// Measure from the hit, excluding patrol movement before the forward swing.
 {
-  console.log('Case 4: grounded (~3 blocks) and midair (~5 blocks) push');
-  const g = makeArena();
-  g.e.x = g.p.x + g.p.w + 0.5 * TILE;
-  g.e.y = FLOOR_Y;
-  g.e.onGround = true;
-  const gStart = g.e.x;
-  pressWhip(g.eng);
-  runFor(g.eng, 1.2);
-  const gDist = (g.e.x - gStart) / TILE;
-  check('grounded push is ~3 blocks', gDist >= 2.6 && gDist <= 3.4, `dist=${gDist.toFixed(2)} tiles`);
-
-  const a = makeArena();
-  a.e.x = a.p.x + a.p.w + 0.5 * TILE;
-  a.e.y = FLOOR_Y - 1.0 * TILE;
-  a.e.onGround = false;
-  // Wait for hit, freeze vertical gravity? No, let natural fall + drag run.
-  const aStart = a.e.x;
-  pressWhip(a.eng);
-  runFor(a.eng, 1.5);
-  const aDist = (a.e.x - aStart) / TILE;
-  check('midair push is ~5 blocks', aDist >= 4.5 && aDist <= 5.5, `dist=${aDist.toFixed(2)} tiles`);
-  check('midair push goes further than grounded push', aDist > gDist + 1.2, `air=${aDist.toFixed(2)} ground=${gDist.toFixed(2)}`);
+  function push(height: number) {
+    const { eng, p, e } = makeArena();
+    e.x = p.x + p.w + 0.5 * TILE;
+    e.y = FLOOR_Y - height * TILE;
+    e.onGround = !height;
+    pressWhip(eng);
+    for (let i = 0; i < 15 && !p.whipHits.has(e.id); i++) eng.update(DT);
+    check('whip sets the same weighted speed at either height',
+      Math.abs(e.vx / TILE * DT - .075) < 1e-8 && Math.abs(e.vy / TILE * DT + .075) < 1e-8);
+    const hitX = e.x;
+    runFor(eng, 1.5);
+    return (e.x - hitX) / TILE;
+  }
+  const gDist = push(0);
+  const aDist = push(1);
+  check('grounded push including slide', Math.abs(gDist - 1.2) < 0.001, `distance=${gDist}`);
+  check('midair push including floor rebound', Math.abs(aDist - 1.965) < 0.001, `distance=${aDist}`);
+  check('midair push goes further than grounded push', aDist > gDist);
 }
 
 // --- Case 5: Push into a wall stops at wall ---
@@ -219,15 +216,17 @@ function runFor(eng: Engine, seconds: number) {
     `dx=${((rock.x - rockStart) / TILE).toFixed(2)} tiles vx=${rock.vx}`);
 }
 
-// --- Case 10: Dummy takes damage (4 HP); NPC takes no damage ---
+// --- Case 10: Dummy takes no whip damage — stun only; NPC takes no damage ---
 {
-  console.log('Case 10: dummy takes damage; NPC takes no damage');
+  console.log('Case 10: dummy stunned without damage; NPC untouched');
   const { eng, p, dummy } = makeArena();
   dummy.x = p.x + p.w + 0.4 * TILE;
   dummy.y = FLOOR_Y;
   pressWhip(eng);
   runFor(eng, WHIP.duration);
-  check('dummy damaged (4 -> 3)', dummy.hp === WHIP.dummyHp - 1 && dummy.stunT > 0, `hp=${dummy.hp} stunT=${dummy.stunT}`);
+  check('dummy takes no damage, only stun, no blood',
+    dummy.hp === WHIP.dummyHp && dummy.stunT > 0 && dummy.alive && eng.blood.length === 0,
+    `hp=${dummy.hp} stunT=${dummy.stunT} blood=${eng.blood.length}`);
 
   // Turn dummy into an NPC to verify no damage.
   dummy.kind = 'npc';
@@ -359,6 +358,7 @@ function runFor(eng: Engine, seconds: number) {
   rock.alive = true; rock.x = p.x + p.w + 0.5 * TILE; rock.y = FLOOR_Y; rock.onGround = true;
   e.x = p.x + p.w + 0.6 * TILE;
   e.y = FLOOR_Y;
+  e.facing = 1; // keep the caveman from charging into the player before the sound checks
   eng.drainSounds();
   eng.setKey('Space', true);
   eng.update(DT);
@@ -451,7 +451,7 @@ function runFor(eng: Engine, seconds: number) {
     minY = Math.min(minY, e.y);
   }
   const riseTiles = (FLOOR_Y - minY) / TILE;
-  check('grounded whip knockback rises ~0.5 block', riseTiles >= 0.4 && riseTiles <= 0.55,
+  check('0.075 impulse rises 0.245 rather than the previous 0.5 estimate', Math.abs(riseTiles - 0.245) < 1e-6,
     `rise=${riseTiles.toFixed(2)} tiles`);
 
   // Ceiling stop: put solid block 0.5 tiles above enemy head.
@@ -472,20 +472,22 @@ function runFor(eng: Engine, seconds: number) {
   check('ceiling stops upward knockback', minTop >= 31 * TILE - 1e-4, `minTop=${(minTop / TILE).toFixed(3)} ceil=31`);
 }
 
-// --- Case 18: Dummy mirrors caveman logic with 4 HP ---
+// --- Case 18: Clean player hit gives 25 frames of stun, previously 6 s ---
 {
-  console.log('Case 18: dummy mirrors caveman logic (4 HP, 6s stun, 3/5 push, stunned push-only)');
+  console.log('Case 18: player whip impulse and stun');
   const { eng, p, dummy } = makeArena();
   dummy.x = p.x + p.w + 0.5 * TILE;
   dummy.y = FLOOR_Y;
   dummy.vx = 0; dummy.vy = 0; dummy.onGround = true;
   const dStart = dummy.x;
   pressWhip(eng);
+  for (let i = 0; i < 15 && !p.whipHits.has(dummy.id); i++) eng.update(DT);
+  check('dummy takes no damage and gets 25 frames of stun',
+    dummy.hp === WHIP.dummyHp && dummy.stunT === 25 * DT);
   runFor(eng, 1.2);
   const dDist = (dummy.x - dStart) / TILE;
-  check('dummy takes 1 dmg (4 -> 3) and 6s stun', dummy.hp === 3 && dummy.stunT > 4.5 && dummy.stunT <= 6,
-    `hp=${dummy.hp} stunT=${dummy.stunT.toFixed(2)}`);
-  check('dummy grounded push is ~3 blocks', dDist >= 2.6 && dDist <= 3.4, `dist=${dDist.toFixed(2)}`);
+  // 0.1 launch, no airborne drag and 0.015 friction supersede ~3 blocks.
+  check('dummy grounded push', Math.abs(dDist - 2.185) < 0.001, `dist=${dDist}`);
 
   // Already-stunned dummy: no damage, no stun refresh, no blood, still pushed.
   dummy.x = p.x + p.w + 0.4 * TILE;
@@ -495,7 +497,7 @@ function runFor(eng: Engine, seconds: number) {
   eng.blood.length = 0;
   pressWhip(eng);
   runFor(eng, WHIP.duration);
-  check('already-stunned dummy takes no damage or stun refresh', dummy.hp === 3 && dummy.stunT < 0.5,
+  check('already-stunned dummy takes no damage or stun refresh', dummy.hp === WHIP.dummyHp && dummy.stunT < 0.5,
     `hp=${dummy.hp} stunT=${dummy.stunT.toFixed(3)}`);
   check('already-stunned dummy spawns no blood', eng.blood.length === 0, `blood=${eng.blood.length}`);
   check('already-stunned dummy is still pushed', dummy.vx > 0 || dummy.x > p.x + p.w + 0.5 * TILE);
@@ -511,16 +513,19 @@ function runFor(eng: Engine, seconds: number) {
   e.y = FLOOR_Y;
   e.vx = 0; e.vy = 0; e.onGround = true;
   eng.blood.length = 0;
-  const startX = e.x;
   let minY = e.y;
   pressWhip(eng);
+  for (let i = 0; i < 15 && e.alive; i++) eng.update(DT);
+  const startX = e.x;
   for (let i = 0; i < 60; i++) {
     eng.update(DT);
     minY = Math.min(minY, e.y);
   }
   check('caveman becomes corpse at 0 HP', !e.alive && e.hp === 0 && e.stunT === 0);
   check('killing hit sprayed blood', eng.blood.length > 0, `blood=${eng.blood.length}`);
-  check('killing hit knocked corpse with arc', (FLOOR_Y - minY) / TILE >= 0.4 && e.x > startX + 2 * TILE,
+  // The lethal hit still uses the living caveman's 0.075 impulse.
+  check('killing hit knocked corpse with arc', Math.abs((FLOOR_Y - minY) / TILE - 0.245) < 0.001 &&
+    Math.abs((e.x - startX) / TILE - 0.544444) < 0.001,
     `rise=${((FLOOR_Y - minY) / TILE).toFixed(2)} dx=${((e.x - startX) / TILE).toFixed(2)}`);
   check('corpse rests back on floor', e.onGround && Math.abs(e.y - FLOOR_Y) < 1e-4);
 
@@ -532,20 +537,22 @@ function runFor(eng: Engine, seconds: number) {
   runFor(eng, WHIP.cooldown + 0.05);
   pressWhip(eng);
   runFor(eng, 0.8);
-  check('corpse pushed by whip', e.x > cx0 + TILE, `dx=${((e.x - cx0) / TILE).toFixed(2)}`);
+  // A new hit on the corpse uses the provisional weight 1 and legacy drag.
+  check('corpse pushed by whip', Math.abs((e.x - cx0) / TILE - 0.95) < 0.001, `dx=${((e.x - cx0) / TILE).toFixed(2)}`);
   check('corpse stays dead and emits no blood', !e.alive && e.hp === 0 && e.stunT === 0 && eng.blood.length === 0,
     `alive=${e.alive} blood=${eng.blood.length}`);
 
-  // Dummy corpse too.
+  // The whip can never kill the dummy: even at 1 HP it only gets stunned.
   const d = makeArena();
   d.dummy.hp = 1;
   d.dummy.x = d.p.x + d.p.w + 0.4 * TILE;
   d.dummy.y = FLOOR_Y; d.dummy.vx = 0; d.dummy.vy = 0; d.dummy.onGround = true;
   d.eng.blood.length = 0;
   pressWhip(d.eng);
-  runFor(d.eng, 1.0);
-  check('dummy corpse persists on floor and killing hit sprayed blood',
-    !d.dummy.alive && d.dummy.onGround && d.eng.blood.length > 0);
+  runFor(d.eng, WHIP.duration); // sample during the shorter player stun
+  check('whip cannot kill the dummy or draw blood',
+    d.dummy.alive && d.dummy.hp === 1 && d.dummy.stunT > 0 && d.eng.blood.length === 0,
+    `alive=${d.dummy.alive} hp=${d.dummy.hp} stunT=${d.dummy.stunT} blood=${d.eng.blood.length}`);
 }
 
 // --- Case 20: Blood physics, fade, cap, player damage, and zero-blood non-damage hits ---
@@ -575,7 +582,7 @@ function runFor(eng: Engine, seconds: number) {
   check('blood particles fade out and expire', eng.blood.length === 0, `remaining=${eng.blood.length}`);
 
   // Particle cap.
-  for (let i = 0; i < 40; i++) eng.damagePlayer({ ...p, hp: 100, alive: true });
+  for (let i = 0; i < 40; i++) eng.damagePlayer({ ...p, hp: 100, alive: true }, 1);
   check('blood particle count respects cap', eng.blood.length <= CONFIG.blood.maxParticles,
     `count=${eng.blood.length} cap=${CONFIG.blood.maxParticles}`);
 }
