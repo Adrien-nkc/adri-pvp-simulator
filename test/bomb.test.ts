@@ -94,7 +94,8 @@ function distanceCase(name: string, mode: 'stand' | 'up' | 'run-jump', target: n
 }
 
 console.log('Bomb placement and flight');
-check('fuse config is 2.5 seconds', CONFIG.bomb.fuseSeconds === 2.5);
+// All nine age-zero fuse trials supersede the old 150-step estimate.
+check('native fuse lasts 151 steps', CONFIG.bomb.fuseSeconds === 151 / 60);
 // Native K uses the measured arc, independent of the held object's momentum profile.
 distanceCase('standing K', 'stand', 12.235);
 distanceCase('W+K', 'up', 24.515);
@@ -239,8 +240,10 @@ for (let frame = 0; frame < 148; frame++) expiring.eng.update(FIXED_DT);
 check('bomb is still lit on update 149', expiring.bomb.alive && (expiring.bomb.fuseT ?? 0) > 0,
   `alive=${expiring.bomb.alive} fuse=${expiring.bomb.fuseT}`);
 expiring.eng.update(FIXED_DT);
+check('the held bomb remains lit on update 150', expiring.bomb.alive && expiring.eng.explosions.length === 0);
+expiring.eng.update(FIXED_DT);
 const sounds = expiring.eng.drainSounds();
-check('bomb disappears and plays explosion sound at 2.5 seconds', !expiring.bomb.alive &&
+check('bomb disappears and plays explosion sound at age 151', !expiring.bomb.alive &&
   expiring.player.held === null && expiring.eng.explosions.length === 1 && sounds.includes('bombExplode'),
   `alive=${expiring.bomb.alive} held=${expiring.player.held === expiring.bomb} fuse=${expiring.bomb.fuseT} explosions=${expiring.eng.explosions.length} sounds=${sounds}`);
 const tilesChangedByBlast = expiring.eng.level.solid.reduce((n, tile, i) => n + Number(tile !== tilesBeforeExpiry[i]), 0);

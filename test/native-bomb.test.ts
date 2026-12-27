@@ -45,7 +45,7 @@ function launch(world: ReturnType<typeof arena>, aim: Aim, ...keys: string[]) {
   close((p.y - b.y + b.h / 2) / TILE, aim === 'place' ? .30 : .55);
   close(b.vx / speed, p.facing * (aim === 'place' ? .15 : .23));
   close(-b.vy / speed, vertical[aim]);
-  close(b.fuseT!, 2.5);
+  close(b.fuseT!, 151 / 60);
   assert.equal(b.onGround, false);
   assert.equal(b.ownerId, p.id);
   assert.equal(b.damageSourceId, p.id);
@@ -83,6 +83,7 @@ for (const [height, aim, landing, dx, rest, end, sequence, maxHeight] of [
       const touching = b.y === floor;
       const wasGrounded = b.onGround;
       tick();
+      close(b.fuseT!, (151 - frame) / 60);
       close(side * b.vx / speed, Math.max(0, speedBefore - (touching ? .015 : 0)));
       if (!contacts) peak = Math.max(peak, (y - b.y) / TILE); // initial arc only
       if (b.y === floor && !wasGrounded) {
@@ -106,14 +107,14 @@ for (const [height, aim, landing, dx, rest, end, sequence, maxHeight] of [
     assert.equal(b.ownerId, null);
     assert.equal(b.damageSourceId, p.id);
     const restingX = b.x, angle = b.rotation;
-    for (let frame = rest + 1; frame < 150; frame++) {
+    for (let frame = rest + 1; frame < 151; frame++) {
       tick();
       assert.ok(b.alive && b.onGround);
       assert.equal(b.y, floor);
       assert.equal(b.x, restingX);
       assert.equal(b.vy, 0);
       assert.equal(b.rotation, angle);
-      close(b.fuseT!, (150 - frame) / 60);
+      close(b.fuseT!, (151 - frame) / 60);
     }
     tick();
     assert.equal(b.alive, false);

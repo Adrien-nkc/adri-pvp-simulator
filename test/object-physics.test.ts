@@ -156,11 +156,25 @@ for (const slide of [false, true]) {
   console.log('PASS fast and slow', slide ? 'slide' : 'rebound');
 }
 
+function protectedRockContact(world: ReturnType<typeof shot>, vx: number) {
+  // The old 15-frame player timer is now an explicit tuning case. The default
+  // rock profile grants zero to players (CONTACT_TESTS.md:27) and 15 to enemies.
+  const tuning = CONFIG.objectPhysics.rock.impact;
+  const original = tuning.invincibilityFrames;
+  try {
+    Object.assign(tuning, { invincibilityFrames: 15 });
+    contact(world, vx, 0);
+  } finally {
+    Object.assign(tuning, { invincibilityFrames: original });
+  }
+}
+
 for (const key of ['enemy', 'dummy'] as const) {
   const world = shot();
   const target = world[key];
   target.stunT = 0.5;
-  contact(world, -0.2, 0, target);
+  if (key === 'dummy') protectedRockContact(world, -0.2);
+  else contact(world, -0.2, 0, target);
   assert.equal(target.hp, target.maxHp - 1);
   assert.equal(target.stunT, 120 * FIXED_DT);
   assert.equal(target.impactInvincibilityFrames, 15);
@@ -223,7 +237,7 @@ for (const key of ['enemy', 'dummy'] as const) {
   const world = shot();
   const { dummy, game, tick } = world;
   const second = game.props.find(p => p.kind === 'rock' && p !== world.item)!;
-  contact(world, 0.2, 0);
+  protectedRockContact(world, 0.2);
   Object.assign(second, {
     alive: true, x: dummy.x, y: dummy.y, vx: -0.2 * unit, vy: 0, onGround: false,
   });
@@ -311,7 +325,7 @@ for (const launch of [0.23, 0.4, 0.64]) {
   if (launch === 0.64) {
     close(player.vx / unit, -0.128);
     assert.equal(player.stunT, 120 * FIXED_DT);
-    assert.equal(player.impactInvincibilityFrames, 15);
+    assert.equal(player.impactInvincibilityFrames, 0);
     assert.equal(player.held, null);
     assert.equal(game.blood.length, CONFIG.blood.countPerHit);
     item.alive = false;
@@ -429,7 +443,7 @@ for (const launch of [0.23, 0.4, 0.64]) {
   contact(baseline, 0.2, 0);
   const output = draw();
   assert.ok(output.includes('rock#' + item.id) && output.includes('0.2000'));
-  assert.match(output, /dummy#\d+.*120\s+15/);
+  assert.match(output, /dummy#\d+.*120\s+0\s/);
   assert.match(output, /rock#\d+.*dummy#\d+.*damage 1/);
   assert.deepEqual(item, baseline.item);
   assert.deepEqual(dummy, baseline.dummy);

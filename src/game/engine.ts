@@ -1,4 +1,5 @@
 import { CONFIG, type ObjectImpact } from './config';
+import { ExplosionEffects, type TerrainMaterial } from './explosionEffects';
 import { ImpactDebug } from './impactDebug';
 import {
   TILE,
@@ -9,6 +10,8 @@ import {
   projectileProfile,
   type Movable as Projectile,
   type PlayerState,
+  type RopeProjectile,
+  type RopeState,
   type EnemyState,
   type PropState,
   type PropKind,
@@ -22,9 +25,11 @@ interface Level {
   w: number; // tiles
   h: number; // tiles
   solid: Uint8Array; // 1 = solid tile, index = tx + ty * w
+  material: TerrainMaterial[]; // visual source for each tile and its rubble
 }
 
-const byId = (a: Projectile, b: Projectile) => a.id - b.id;
+type ImpactSource = Projectile | RopeProjectile;
+const byId = (a: ImpactSource, b: ImpactSource) => a.id - b.id;
 
 interface ThrownState {
   throwerId: number;
@@ -34,11 +39,7 @@ interface ThrownState {
   hasLanded: boolean; // only limits a thrown body's push of a loose bomb
 }
 
-export interface ExplosionState {
-  x: number;
-  y: number;
-  age: number;
-}
+export type { ExplosionState } from './explosionEffects';
 
 export interface DebugFlightTracePoint {
   x: number;
@@ -78,6 +79,11 @@ const PAN_SPEED_TILES = CONFIG.lookPanTiles / CONFIG.lookPanTime; // tiles/sec g
 const NO_GRAB_T = CONFIG.noGrabTime;
 const GROUND = CONFIG.groundTopRow;
 const WHIP = CONFIG.whip;
+const ROPE = CONFIG.rope;
+const SEGMENT = ROPE.segmentHeight * TILE;
+// Feet are the player's origin. Keep the climber in the anchor tile even
+// when a jump leaves only a sliver of the player overlapping the rope.
+const highestRopeGrip = (rope: RopeState) => rope.top + SEGMENT;
 const GROUND_FRICTION_PX = WHIP.groundFriction * TILE;
 const AIR_DRAG_PX = WHIP.airDrag * TILE;
 const BLOOD = CONFIG.blood;
@@ -98,9 +104,13 @@ const CARRY_GAP_PX = CARRY.putdownGapTiles * TILE;
 const BREAK_VX_PX = CARRY.breakFreeVx * TILE;
 const BREAK_VY_PX = CARRY.breakFreeVy * TILE;
 
+export function whipDuration(p: PlayerState): number {
+  return p.onRope != null ? ROPE.whipFrames * FIXED_DT : WHIP.duration;
+}
+
 export function getWhipPhase(p: PlayerState): WhipPhase {
   if (p.whipT <= 0) return 'none';
-  const elapsed = WHIP.duration - p.whipT;
+  const elapsed = whipDuration(p) - p.whipT;
   return elapsed < WHIP.backDuration ? 'back' : 'forward';
 }
 
@@ -133,7 +143,7 @@ function overlaps(a: Rect, b: Rect): boolean {
 // Exact overlap interval for two translating boxes between fixed-step samples.
 // Use the terrain-clipped endpoints. Both axes must overlap at the same time,
 // so passing diagonally around a corner does not count as a hit.
-function crossesDuringStep(bomb: PropState, target: Projectile): boolean {
+function crossesDuringStep(bomb: PropState | RopeProjectile, target: Projectile): boolean {
   let enter = 0, exit = 1;
   function axis(start: number, end: number, min: number, max: number) {
     const delta = end - start;
@@ -164,6 +174,18 @@ function approachZero(v: number, decel: number): number {
 
 export const FIXED_DT = 1 / 60; // s — physics step
 const velocityPx = (tilesPerFrame: number) => tilesPerFrame * TILE / FIXED_DT;
+
+// Signed distances between logical centers at the damage step, in tiles (+Y up).
+// Reach is decided by the existing blast hit test, independently of force.
+export function blastVelocity(dx: number, dy: number) {
+  const cfg = CONFIG.bomb.blastImpulse;
+  const adjustedY = dy + cfg.verticalOffsetTiles;
+  const magnitude = (offset: number) => (cfg.distanceOrigin - Math.abs(offset)) / cfg.divisor;
+  return {
+    vx: magnitude(dx) * (dx < 0 ? -1 : 1),
+    vy: magnitude(adjustedY) * (Math.sign(adjustedY) || cfg.verticalDirectionAtZero),
+  };
+}
 export const MAX_FRAME_ELAPSED = 0.1; // s — cap on real elapsed time per frame
 
 // Advances the engine by whole fixed steps for the elapsed real time and
@@ -193,9 +215,12 @@ function makePlayer(id: number, x: number, y: number, human: boolean, kind: 'pla
     lookUp: false,
     lookUpT: 0,
     hanging: false,
+    onRope: null, ropeCount: ROPE.startingCount, floorJumpFrames: 0,
+    ropeJumping: false, fallDistance: 0,
     hangDir: 1,
     noGrabT: 0,
     animT: 0,
+    movingAgainstWall: false,
     human,
     hp, maxHp: hp,
     alive: true,
@@ -255,13 +280,24 @@ function makeProp(id: number, kind: PropKind, x: number, y: number): PropState {
   };
 }
 
+// Independent deterministic streams keep new cosmetic draws out of existing effects.
+function seededRandom(seed: number) {
+  return () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+}
+
 export class Engine {
   readonly level: Level;
   readonly players: PlayerState[];
   readonly enemies: EnemyState[];
   readonly props: PropState[];
+  readonly ropeProjectiles: RopeProjectile[] = [];
+  readonly ropes: RopeState[] = [];
   readonly blood: BloodParticle[] = [];
-  readonly explosions: ExplosionState[] = [];
+  readonly explosionEffects = new ExplosionEffects(FIXED_DT, seededRandom(0x5eeda11));
+  readonly explosions = this.explosionEffects.explosions;
   readonly viewW = VIEW_W;
   readonly viewH = VIEW_H;
   camX = 0;
@@ -271,6 +307,8 @@ export class Engine {
 
   private readonly keys = new Set<string>();
   private readonly pressed = new Set<string>(); // edge-triggered, cleared each update
+  private readonly keyboard = { keys: this.keys, pressed: this.pressed };
+  private readonly controls = new Map<number, { keys: Set<string>; pressed: Set<string> }>();
   private readonly soundQueue: SoundEvent[] = [];
   // PHYSICS_TEST_LOG.md:40-42 shows friction on the step AFTER floor contact.
   private readonly bounceFriction = new WeakSet<Projectile>();
@@ -278,7 +316,7 @@ export class Engine {
   private readonly justReleasedPutdowns = new WeakSet<object>();
   private readonly justCreatedBombs = new WeakSet<PropState>();
   private readonly thrownEntities = new WeakMap<object, ThrownState>();
-  private readonly impactContacts = new WeakMap<Projectile, Set<number>>();
+  private readonly impactContacts = new WeakMap<ImpactSource, Set<number>>();
   readonly impactDebug = new ImpactDebug();
   // A launch replaces any earlier contact velocity for the same entity.
   private readonly pendingBodyHits = new Map<Projectile, {
@@ -293,7 +331,7 @@ export class Engine {
   private readonly debugFlightTracePaths: DebugFlightTracePath[] = [];
   private readonly activeDebugFlightTraces = new Map<object, DebugFlightTracePath>();
   private nextId = 1;
-  private rngState = 0x12345678;
+  private readonly rand = seededRandom(0x12345678);
   private lookT = 0;
   private lookDir: -1 | 0 | 1 = 0;
   private lookPan = 0; // tiles, + = camera down
@@ -317,14 +355,21 @@ export class Engine {
     this.snapCamera();
   }
 
-  setKey(code: string, down: boolean) {
+  private inputFor(id: number) {
+    // Preserve the shared keyboard for human players without an assigned input.
+    return this.controls.get(id) ?? this.keyboard;
+  }
+
+  setKey(code: string, down: boolean, playerId?: number) {
+    if (playerId != null && !this.controls.has(playerId)) {
+      this.controls.set(playerId, { keys: new Set(), pressed: new Set() });
+    }
+    const { keys, pressed } = playerId == null ? this.keyboard : this.inputFor(playerId);
     if (down) {
-      if (!this.keys.has(code)) {
-        this.keys.add(code);
-        this.pressed.add(code);
-      }
+      if (!keys.has(code)) pressed.add(code);
+      keys.add(code);
     } else {
-      this.keys.delete(code);
+      keys.delete(code);
     }
   }
 
@@ -407,6 +452,15 @@ export class Engine {
       ctx.strokeRect(e.x, e.y - e.h, e.w, e.h);
     }
     ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ff708a';
+    for (const shot of this.ropeProjectiles) ctx.strokeRect(shot.x, shot.y - shot.h, shot.w, shot.h);
+    ctx.strokeStyle = '#70e1d1';
+    const width = ROPE.width * TILE;
+    for (const rope of this.ropes) {
+      for (let i = 0; i < rope.segments; i++) {
+        ctx.strokeRect(rope.x - width / 2, rope.top + i * SEGMENT, width, SEGMENT);
+      }
+    }
     this.debugFlightTracePaths.forEach((path, index) => {
       const color = colors[index % colors.length];
       if (path.points.length > 1) {
@@ -583,11 +637,6 @@ export class Engine {
     this.soundQueue.push(ev);
   }
 
-  private rand(): number {
-    this.rngState = (Math.imul(1664525, this.rngState) + 1013904223) >>> 0;
-    return this.rngState / 0x100000000;
-  }
-
   private spawnBlood(x: number, y: number, pushDir: 1 | -1) {
     const size = BLOOD.sizeTiles * TILE;
     for (let i = 0; i < BLOOD.countPerHit; i++) {
@@ -618,6 +667,7 @@ export class Engine {
     const by = hitY ?? target.y - target.h / 2;
     this.spawnBlood(bx, by, pushDir ?? target.facing);
     if (target.hp <= 0) {
+      this.knockOffRope(target);
       target.alive = false;
       target.stunT = 0;
       this.emitSound('enemyDie');
@@ -640,7 +690,7 @@ export class Engine {
       this.activeDebugFlightTraces.clear();
     }
     if (this.pressed.has('KeyG')) this.debugGridEnabled = !this.debugGridEnabled;
-    this.stepExplosions(dt);
+    this.explosionEffects.step(this.level);
     // Snapshot render-interpolation positions before this physics step.
     // Count the impact step itself as the first protected frame.
     for (const actor of [...this.players, ...this.enemies]) {
@@ -653,9 +703,22 @@ export class Engine {
     this.prevCamX = this.camX;
     this.prevCamY = this.camY;
     const players = [...this.players].sort(byId);
-    for (const p of players) this.stepPlayer(p, dt);
+    this.extendRopes();
+    for (const p of players) {
+      this.stepPlayer(p, dt);
+      // Track descent separately from HP. This engine has no fall-damage rule yet.
+      if (p.onGround || p.hanging || p.onRope != null || p.vy < 0 || this.isHeld(p)) p.fallDistance = 0;
+      else p.fallDistance += Math.max(0, p.y - p.prevY);
+    }
     for (const e of [...this.enemies].sort(byId)) this.stepEnemy(e, dt);
-    for (const prop of [...this.props].sort(byId)) this.stepProp(prop, dt);
+    // Sweep against both sets of resolved positions. Apply the impulse after
+    // enemy movement so it gets the same first movement frame as a player.
+    if (this.ropeProjectiles.length) this.stepRopeProjectiles(dt);
+    // Sample every target after its movement, including props with IDs after
+    // the bomb. An impulse first moves its target on the next fixed step.
+    const expired: PropState[] = [];
+    for (const prop of [...this.props].sort(byId)) this.stepProp(prop, dt, expired);
+    for (const bomb of expired) this.detonateBomb(bomb);
     for (const p of players) this.checkWhipHits(p);
     this.resolveBodyHits();
     this.resolveCavemanContact(players);
@@ -663,14 +726,15 @@ export class Engine {
     // Bodies expire at rest. Use the same rule for loose items by design.
     // A planted bomb keeps its independent damageSourceId.
     for (const entity of [...this.players, ...this.enemies, ...this.props]) {
-      if (entity.ownerId != null && atRest(entity) && !this.isHeld(entity)) {
-        this.assignOwner(entity, null, 'rest');
-      }
+      if (!atRest(entity) || this.isHeld(entity)) continue;
+      if ('hp' in entity) entity.blastMotion = undefined;
+      if (entity.ownerId != null) this.assignOwner(entity, null, 'rest');
     }
     this.stepBlood(dt);
     this.updateCamera(dt);
     this.sampleDebugFlightTraces();
     this.pressed.clear();
+    for (const input of this.controls.values()) input.pressed.clear();
   }
 
   // --- level ---
@@ -702,7 +766,7 @@ export class Engine {
     for (let x = 42; x <= 45; x++) {
       set(x, 30); set(x, 31);
     }
-    return { w, h, solid };
+    return { w, h, solid, material: new Array<TerrainMaterial>(solid.length).fill('brown') };
   }
 
   private solidAt(tx: number, ty: number): boolean {
@@ -714,7 +778,7 @@ export class Engine {
 
   private startWhip(p: PlayerState) {
     if (p.held) return;
-    p.whipT = WHIP.duration;
+    p.whipT = whipDuration(p);
     p.whipCd = WHIP.cooldown;
     p.whipHits.clear();
     this.emitSound('whip');
@@ -723,20 +787,172 @@ export class Engine {
   private tickWhip(p: PlayerState, dt: number) {
     if (p.whipT > 0) {
       p.whipT = Math.max(0, p.whipT - dt);
+      if (p.onRope != null && p.whipT < 1e-9) p.whipT = 0;
     } else if (p.whipCd > 0) {
       p.whipCd = Math.max(0, p.whipCd - dt);
     }
   }
 
+  private useRope(p: PlayerState) {
+    if (p.ropeCount <= 0) return;
+    const center = p.x + p.w / 2;
+    const hangingDown = p.hanging && this.inputFor(p.id).keys.has('KeyS');
+    if (hangingDown || (p.crouching && p.onGround)) {
+      const col = Math.floor(center / TILE) + (hangingDown ? 0 : p.facing);
+      const row = Math.floor((p.y - p.h / 2) / TILE);
+      if (this.solidAt(col, row)) return;
+      this.anchorRope(this.nextId++, col, row);
+      p.ropeCount--;
+      return;
+    }
+    p.ropeCount--;
+    const w = ROPE.shotWidth * TILE, h = ROPE.shotHeight * TILE;
+    const x = center - w / 2;
+    const y = p.y - ROPE.centerAboveFeet * TILE + h / 2;
+    this.ropeProjectiles.push({
+      id: this.nextId++, kind: 'rope', ownerId: p.id, facing: p.facing,
+      x, y, prevX: x, prevY: y, vx: 0, vy: -velocityPx(ROPE.launchUp),
+      w, h, onGround: false, ageFrames: 0,
+    });
+  }
+
+  private anchorRope(id: number, col: number, row: number) {
+    if (this.solidAt(col, row)) return;
+    const top = row * TILE;
+    this.ropes.push({
+      id, x: (col + 0.5) * TILE, top, bottom: top + SEGMENT,
+      segments: 1, ageFrames: 0, complete: ROPE.maxSegments <= 1 || this.solidAt(col, row + 1),
+    });
+  }
+
+  private extendRopes() {
+    for (const rope of this.ropes) {
+      if (rope.complete) continue;
+      const elapsed = ++rope.ageFrames - ROPE.firstSegmentDelay;
+      if (elapsed < 0 || elapsed % ROPE.segmentInterval !== 0) continue;
+      const col = Math.floor(rope.x / TILE);
+      if (!this.solidAt(col, Math.floor(rope.bottom / TILE))) {
+        rope.segments++;
+        rope.bottom = rope.top + rope.segments * SEGMENT;
+      }
+      rope.complete = rope.segments >= ROPE.maxSegments || this.solidAt(col, Math.floor(rope.bottom / TILE));
+    }
+  }
+
+  private stepRopeProjectiles(dt: number) {
+    const targets = [...this.players, ...this.enemies].sort(byId);
+    let active = 0;
+    for (const shot of this.ropeProjectiles) {
+      const launch = shot.ageFrames++ === 0;
+      shot.prevY = shot.y;
+      if (!launch) {
+        shot.vy = Math.min(0, shot.vy + GRAVITY_PX * dt);
+        shot.y += shot.vy * dt;
+      }
+      this.collideY(shot);
+      const box = { x: shot.x, y: shot.y - shot.h, w: shot.w, h: shot.h };
+      for (const target of targets) {
+        if (target.id === shot.ownerId || target.kind === 'npc' || this.isHeld(target)) continue;
+        // The release has no previous path. Subsequent sweeps stop at the ceiling.
+        const contact = launch ? overlaps(box, { x: target.x, y: target.y - target.h, w: target.w, h: target.h })
+          : crossesDuringStep(shot, target);
+        let contacts = this.impactContacts.get(shot);
+        if (!contact) {
+          contacts?.delete(target.id);
+          continue;
+        }
+        if (contacts?.has(target.id)) continue;
+        if (!contacts) {
+          contacts = new Set();
+          this.impactContacts.set(shot, contacts);
+        }
+        contacts.add(target.id);
+        this.applyProjectileImpact(target, shot, box, shot.vx, ROPE.impact, false);
+      }
+      if (shot.vy < 0) {
+        this.ropeProjectiles[active++] = shot;
+      } else {
+        // World tile centers are half-integers. Never round the flying X coordinate.
+        this.anchorRope(shot.id, Math.floor((shot.x + shot.w / 2) / TILE),
+          Math.floor((shot.y - shot.h / 2) / TILE));
+      }
+    }
+    this.ropeProjectiles.length = active;
+  }
+
+  private knockOffRope(p: PlayerState) {
+    if (p.onRope == null) return;
+    p.onRope = null;
+    p.whipT = 0;
+  }
+
+  private grabRope(p: PlayerState) {
+    const cx = p.x + p.w / 2;
+    const cy = p.y - ROPE.centerAboveFeet * TILE;
+    let best: RopeState | undefined;
+    let closest = ROPE.grabRangeTiles * TILE;
+    for (const rope of this.ropes) {
+      const topReach = rope.top + SEGMENT / 2 - ROPE.topGrabAboveCenterTiles * TILE;
+      if (cy < topReach || p.y - p.h >= rope.bottom) continue;
+      const distance = Math.abs(rope.x - cx);
+      if (distance > closest || (distance === closest && best && rope.id > best.id)) continue;
+      const feet = Math.max(p.y, highestRopeGrip(rope));
+      if (this.rectHitsSolid({ x: rope.x - p.w / 2, y: feet - STAND_H, w: p.w, h: STAND_H })) continue;
+      best = rope;
+      closest = distance;
+    }
+    if (!best) return;
+    p.onRope = best.id;
+    p.x = p.prevX = best.x - p.w / 2;
+    // The catch window extends above the highest supported climbing pose.
+    p.y = p.prevY = Math.max(p.y, highestRopeGrip(best));
+    p.h = STAND_H;
+    p.vx = p.vy = p.fallDistance = p.flingT = p.animT = 0;
+    p.jumping = p.hanging = p.crouching = p.onGround = p.lookUp = false;
+    p.lookUpT = 0;
+    if (p.id === this.players[0].id) this.lookDir = this.lookT = 0;
+  }
+
+  private climb(p: PlayerState, rope: RopeState, dt: number) {
+    const { keys, pressed } = this.inputFor(p.id);
+    const turn = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+    if (turn && p.whipT <= 0) p.facing = turn < 0 ? -1 : 1;
+    if (p.whipT <= 0 && pressed.has('KeyJ')) {
+      if (p.held) this.throwHeld(p);
+      else if (p.whipCd <= 0) this.startWhip(p);
+    }
+    if (p.whipT <= 0 && pressed.has('KeyK')) this.throwNewBomb(p, 'throw');
+    if (p.whipT <= 0 && pressed.has('KeyL')) this.useRope(p);
+    p.vx = 0;
+    const dir = Number(keys.has('KeyS')) - Number(keys.has('KeyW'));
+    if (!dir || p.whipT > 0) {
+      p.vy = 0;
+      return;
+    }
+    const speed = dir * p.vy > 0 ? Math.abs(p.vy) + velocityPx(ROPE.climbAcceleration)
+      : velocityPx(ROPE.climbStart);
+    p.vy = dir * Math.min(velocityPx(ROPE.climbMax), speed);
+    // Only constrain movement toward an end. A partial grab never teleports vertically.
+    const remaining = dir < 0 ? p.y - highestRopeGrip(rope) : rope.bottom - p.y;
+    const distance = Math.max(0, Math.min(remaining, Math.abs(p.vy * dt)));
+    p.onGround = false;
+    p.y += dir * distance;
+    this.collideY(p);
+    if (distance >= remaining) p.vy = 0;
+    if (distance > 0) p.animT += dt;
+  }
+
   private stepPlayer(p: PlayerState, dt: number) {
+    p.movingAgainstWall = false;
+    if (p.onRope != null && (!p.alive || p.stunT > 0 || this.isHeld(p))) this.knockOffRope(p);
     if (this.isHeld(p)) return;
     if (!p.alive) {
       // Death disables controls. Body motion still uses the actor's profile.
       this.stepIncapacitatedBody(p, dt);
       return;
     }
-    if (!p.human || this.thrownEntities.has(p)) {
-      // Dummy and NPC share body integration with the caveman.
+    if (!p.human || this.thrownEntities.has(p) || p.blastMotion) {
+      // A surviving actor must not overwrite the blast impulse with locomotion.
       this.stepIncapacitatedBody(p, dt);
       return;
     }
@@ -754,19 +970,48 @@ export class Engine {
 
     this.tickWhip(p, dt);
 
+    const { keys, pressed } = this.inputFor(p.id);
     if (p.hanging) {
       this.stepHanging(p, dt, canControl);
       return;
     }
-
+    if (!p.jumping || p.vy > 0) p.ropeJumping = false;
+    if (!p.jumping) p.floorJumpFrames = 0;
+    else if (p.floorJumpFrames > 0) p.floorJumpFrames--;
+    const floorJump = p.onGround && pressed.has('Space');
+    if (p.onRope == null && !floorJump && !p.ropeJumping && !p.floorJumpFrames &&
+        p.flingT <= 0 && p.whipT <= 0 && keys.has('KeyW')) {
+      this.grabRope(p);
+      // Climb acceleration starts on the next tick.
+      if (p.onRope != null && !pressed.has('Space') && !pressed.has('KeyJ') &&
+          !pressed.has('KeyK') && !pressed.has('KeyL')) return;
+    }
+    let jumpPressed = pressed.has('Space');
+    let ropeJump = false;
+    if (p.onRope != null) {
+      const rope = this.ropes.find(r => r.id === p.onRope);
+      if (rope && (!jumpPressed || p.whipT > 0)) {
+        this.climb(p, rope, dt);
+        return;
+      }
+      p.onRope = null;
+      if (rope && keys.has('KeyS')) {
+        // Consume Space for both jump checks, including a same-frame landing.
+        jumpPressed = false;
+        p.vy = 0;
+        p.noGrabT = NO_GRAB_T;
+      } else {
+        ropeJump = p.ropeJumping = !!rope;
+      }
+    }
     const wasCrouching = p.onGround && p.crouching;
-    const bombPressed = p.human && canControl && p.whipT <= 0 && this.pressed.has('KeyK');
+    const bombPressed = p.human && canControl && p.whipT <= 0 && pressed.has('KeyK');
     let dir = 0;
     if (p.human && canControl) {
-      dir = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+      dir = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
 
       // Crouch: S on ground crouches immediately; releasing S stands if room.
-      if (p.onGround && this.keys.has('KeyS')) {
+      if (p.onGround && keys.has('KeyS')) {
         p.crouching = true;
         p.h = CROUCH_H;
       } else if (p.crouching && this.canStand(p)) {
@@ -784,24 +1029,24 @@ export class Engine {
       if (p.held) this.positionHeld(p, p.held);
 
       // S + J on ground carries or puts down; J while holding throws.
-      if (p.whipT <= 0 && this.pressed.has('KeyJ')) {
+      if (p.whipT <= 0 && pressed.has('KeyJ')) {
         const heldCrate = p.held && 'kind' in p.held && p.held.kind === 'crate' ? p.held : null;
-        if (heldCrate && this.keys.has('KeyW')) {
+        if (heldCrate && keys.has('KeyW')) {
           heldCrate.alive = false;
           p.held = null;
         } else if (heldCrate) {
-          const direction = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'));
+          const direction = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
           if (direction !== 0) {
             p.facing = direction as 1 | -1;
             this.throwHeld(p);
           } else {
             this.putDown(p, true);
           }
-        } else if (!wasCrouching && p.onGround && this.keys.has('KeyS') && p.held?.kind === 'rock') {
+        } else if (!wasCrouching && p.onGround && keys.has('KeyS') && p.held?.kind === 'rock') {
           // Simultaneous down + throw is forward. Already crouched still puts down.
           this.throwHeld(p);
         } else if (p.crouching && p.onGround) {
-          if (this.keys.has('KeyS')) this.tryCarry(p);
+          if (keys.has('KeyS')) this.tryCarry(p);
           else if (p.held) this.throwHeld(p);
           else this.tryCarry(p);
         } else if (p.held) {
@@ -820,9 +1065,10 @@ export class Engine {
     // Jump: edge-triggered, grounded only. Same height from crouch.
     // Press frame sets vy but does not move vertically.
     let jumped = false;
-    if (p.human && canControl && this.pressed.has('Space') && p.onGround) {
+    if (p.human && canControl && jumpPressed && (p.onGround || ropeJump)) {
       p.vy = -JUMP_V;
       p.jumping = true;
+      p.floorJumpFrames = ropeJump ? 0 : ROPE.floorJumpBlockedFrames;
       jumped = true;
       this.emitSound('jump');
       if (p.crouching && this.canStand(p)) {
@@ -838,7 +1084,7 @@ export class Engine {
         p.flingT = Math.max(0, p.flingT - dt);
         p.vx = p.flingVx;
       } else {
-        const walking = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+        const walking = keys.has('ShiftLeft') || keys.has('ShiftRight');
         const speed = p.crouching ? CRAWL_PX : walking ? WALK_PX : RUN_PX;
         p.vx = dir * speed;
       }
@@ -848,10 +1094,14 @@ export class Engine {
 
     p.animT = !p.onGround || dir !== 0 || p.lookUp ? p.animT + dt : 0;
 
-    // X axis
-    p.x += p.vx * dt;
+    // A rope jump releases at the rope center. Both axes move from the next tick.
+    if (!ropeJump) p.x += p.vx * dt;
     const hitWall = this.collideX(p);
-    if (!p.human && hitWall) p.vx = 0;
+    if (hitWall) {
+      // The next held throw samples this resolved velocity before processing input.
+      p.vx = 0;
+      p.movingAgainstWall = dir !== 0;
+    }
 
     // Y axis — skipped on the jump-press frame (vy is set but no move yet).
     p.onGround = false;
@@ -862,13 +1112,14 @@ export class Engine {
 
     // Variable jump: each frame spent rising without Space held damps the
     // stored vy by jumpCutPerFrame, applied after this frame's move.
-    if (p.jumping && p.vy < 0 && !this.keys.has('Space')) p.vy *= JUMP_CUT;
+    if (p.jumping && p.vy < 0 && !keys.has('Space')) p.vy *= JUMP_CUT;
     if (p.onGround) p.jumping = false;
 
     // Zero landing delay: if Space was pressed on the exact frame the player landed, jump immediately.
-    if (!jumped && p.human && canControl && this.pressed.has('Space') && p.onGround) {
+    if (!jumped && p.human && canControl && jumpPressed && p.onGround) {
       p.vy = -JUMP_V;
       p.jumping = true;
+      p.floorJumpFrames = ROPE.floorJumpBlockedFrames;
       p.onGround = false;
       this.emitSound('jump');
       if (p.crouching && this.canStand(p)) {
@@ -888,22 +1139,25 @@ export class Engine {
     }
 
     // K samples the resolved player position. J above samples pre-movement momentum.
-    if (bombPressed) this.throwNewBomb(p, wasCrouching && this.keys.has('KeyS') ? 'place' : 'throw');
+    if (pressed.has('KeyL') && p.whipT <= 0) this.useRope(p);
+    if (bombPressed) this.throwNewBomb(p, wasCrouching && keys.has('KeyS') ? 'place' : 'throw');
   }
 
   private stepHanging(p: PlayerState, dt: number, allowControls = true) {
+    const { keys, pressed } = this.inputFor(p.id);
+    if (allowControls && p.human && pressed.has('KeyL')) this.useRope(p);
     p.vx = 0;
     p.vy = 0;
     p.jumping = false; // ledge hangs and whip-flings are not jumps
-    if (allowControls && p.human && this.pressed.has('KeyK')) {
+    if (allowControls && p.human && pressed.has('KeyK')) {
       this.throwNewBomb(p, 'hang');
       return;
     }
-    if (allowControls && p.human && this.pressed.has('KeyJ') && p.held) {
+    if (allowControls && p.human && pressed.has('KeyJ') && p.held) {
       this.throwHeld(p, true);
       return;
     }
-    if (allowControls && p.human && this.pressed.has('KeyJ') && p.whipCd <= 0 && p.whipT <= 0) {
+    if (allowControls && p.human && pressed.has('KeyJ') && p.whipCd <= 0 && p.whipT <= 0) {
       // Whipping while hanging flings the player off the ledge.
       this.startWhip(p);
       p.hanging = false;
@@ -914,9 +1168,9 @@ export class Engine {
       p.vy = -FLING_VY;
       return;
     }
-    if (allowControls && p.human && this.pressed.has('Space')) {
+    if (allowControls && p.human && pressed.has('Space')) {
       p.hanging = false;
-      if (this.keys.has('KeyS')) {
+      if (keys.has('KeyS')) {
         // Drop without re-grabbing the same ledge.
         p.noGrabT = NO_GRAB_T;
       } else {
@@ -937,7 +1191,7 @@ export class Engine {
     if (this.impactDebug.enabled) this.impactDebug.record(entity, `${reason} → owner ${id ?? 'none'}`);
   }
 
-  private transferOwner(entity: Projectile, source: Projectile, reason: 'blast' | 'impact' | 'body impact') {
+  private transferOwner(entity: Projectile, source: ImpactSource, reason: 'blast' | 'impact' | 'body impact') {
     const id = source.kind === 'bomb' && reason === 'blast'
       ? source.damageSourceId ?? source.ownerId : source.ownerId;
     if (id != null || CONFIG.ownership.clearOnOwnerlessLaunch) this.assignOwner(entity, id ?? null, reason);
@@ -974,9 +1228,11 @@ export class Engine {
         const dx = p.x + p.w / 2 - (enemy.x + enemy.w / 2);
         const dir = dx === 0 ? enemy.facing : dx < 0 ? -1 : 1;
         const [x, y] = hitPointBetween(box, playerBox);
+        this.knockOffRope(p);
         this.damagePlayer(p, contact.damage, x, y, dir);
         p.vx = dir * velocityPx(contact.knockbackXTilesPerFrame);
         p.vy = -velocityPx(contact.upTilesPerFrame);
+        p.blastMotion = undefined;
         p.onGround = false;
         p.impactInvincibilityFrames = contact.invincibilityFrames;
         if (p.alive) p.stunT = Math.max(p.stunT, contact.stunFrames * FIXED_DT);
@@ -1062,7 +1318,7 @@ export class Engine {
   private stepEnemy(e: EnemyState, dt: number) {
     e.animT += dt;
     if (this.isHeld(e)) return;
-    if (!e.alive || e.stunT > 0) {
+    if (!e.alive || e.stunT > 0 || e.blastMotion) {
       // Stunned and dead bodies use their own motion profiles.
       this.stepIncapacitatedBody(e, dt);
       return;
@@ -1098,14 +1354,17 @@ export class Engine {
     this.stepIncapacitatedBody(e, dt);
   }
 
-  private stepProp(prop: PropState, dt: number) {
+  private stepProp(prop: PropState, dt: number, expired: PropState[]) {
     if (!prop.alive) return;
     if (prop.kind === 'bomb') {
       if (this.justCreatedBombs.delete(prop)) {
         this.justReleasedPutdowns.delete(prop);
         return;
       }
-      if (this.stepBombFuse(prop, dt)) return;
+      if (this.stepBombFuse(prop, dt)) {
+        expired.push(prop);
+        return;
+      }
     }
     if (this.isHeld(prop)) return;
     if (this.justReleasedPutdowns.has(prop)) {
@@ -1163,9 +1422,13 @@ export class Engine {
   private stepProjectile(body: Projectile, spec: ReturnType<typeof projectileProfile>, dt: number, state?: ThrownState) {
     const friction = velocityPx(spec.friction) * (dt / FIXED_DT);
     const wasOnGround = body.onGround;
+    // The measured first player step behaves like the transition into
+    // incapacitated flight: one friction step and a blocking wall response.
+    const playerStart = 'human' in body && body.blastMotion === 'playerStart';
+    if (playerStart) body.blastMotion = 'flight';
     body.vy = Math.min(body.vy + GRAVITY_PX * dt, MAX_FALL_PX);
     if (this.impactDebug.enabled) this.impactDebug.afterGravity(body, FIXED_DT);
-    if (this.bounceFriction.delete(body) || (wasOnGround && spec.weightedBounce)) {
+    if (this.bounceFriction.delete(body) || playerStart || (wasOnGround && spec.weightedBounce)) {
       body.vx = approachZero(body.vx, friction);
     } else if (!wasOnGround && spec.airDragTilesPerSec2) {
       body.vx = approachZero(body.vx, spec.airDragTilesPerSec2 * TILE * dt);
@@ -1182,7 +1445,7 @@ export class Engine {
         this.breakProjectile(body);
         return true;
       }
-      body.vx = -body.vx * spec.wallElasticity * spec.elasticity;
+      body.vx = playerStart ? 0 : -body.vx * spec.wallElasticity * spec.elasticity;
     }
     body.onGround = false;
     body.y += body.vy * dt;
@@ -1250,11 +1513,10 @@ export class Engine {
     launched = false,
   ) {
     const spec = projectileProfile(body);
-    const impact = 'impact' in spec ? spec.impact : null;
-    const rules = impact ?? CONFIG.bomb.contact;
+    const impact = spec.impact;
     // Only the projectile's current velocity qualifies a hit, including after landing.
-    const dangerous = Math.abs(impactVx) > velocityPx(rules.minVxTilesPerFrame) ||
-      Math.abs(impactVy) > velocityPx(rules.minVyTilesPerFrame);
+    const dangerous = Math.abs(impactVx) > velocityPx(impact.minVxTilesPerFrame) ||
+      Math.abs(impactVy) > velocityPx(impact.minVyTilesPerFrame);
     let contacts = this.impactContacts.get(body);
     if (!dangerous && !contacts?.size && !state) return;
     const isBody = isImpactBody(body);
@@ -1357,7 +1619,7 @@ export class Engine {
   }
 
   // The struck body must not immediately hit the projectile that launched it.
-  private suppressReturnContact(target: Projectile, source: Projectile) {
+  private suppressReturnContact(target: Projectile, source: ImpactSource) {
     let contacts = this.impactContacts.get(target);
     if (!contacts) {
       contacts = new Set();
@@ -1366,33 +1628,35 @@ export class Engine {
     contacts.add(source.id);
   }
 
-  private launchFromImpact(target: PlayerState | EnemyState, source: Projectile) {
+  private launchFromImpact(target: PlayerState | EnemyState, source: ImpactSource) {
     if (!target.vx && !target.vy) return;
+    if ('human' in target) this.knockOffRope(target);
+    target.blastMotion = undefined;
     this.transferOwner(target, source, 'impact');
     this.bounceFriction.delete(target);
     this.tossedPutdowns.delete(target);
     this.justReleasedPutdowns.delete(target);
-    if (isImpactBody(source) || this.thrownEntities.has(target)) this.suppressReturnContact(target, source);
+    if ((source.kind !== 'rope' && isImpactBody(source)) || this.thrownEntities.has(target)) this.suppressReturnContact(target, source);
     this.queueBodyHit(target, true);
   }
 
   private applyProjectileImpact(
     target: PlayerState | EnemyState,
-    body: Projectile,
+    body: ImpactSource,
     hitbox: Rect,
     vx: number,
-    impact: ObjectImpact | null,
+    impact: ObjectImpact,
     isThrower: boolean,
   ) {
-    if (!target.alive && target.kind !== 'dummy') {
+    // Rope knockback uses launch facing even for corpses. Its actual VX is zero.
+    if (!target.alive && target.kind !== 'dummy' && body.kind !== 'rope') {
       this.pushThrownCorpse(target, vx, impact);
       this.launchFromImpact(target, body);
       return;
     }
-    // Direct bomb impacts retain their original damage, stun and fixed impulse.
     if (target.alive && target.impactInvincibilityFrames > 0) return;
-    const damage = impact?.damage ?? CONFIG.throwing.damage;
-    const dir = vx < 0 ? -1 : 1;
+    const damage = impact.damage;
+    const dir = body.kind === 'rope' ? body.facing : vx < 0 ? -1 : 1;
     if (target.alive && damage > 0) {
       if ('human' in target) {
         this.damagePlayer(target, damage, body.x + body.w / 2, body.y - body.h / 2, dir);
@@ -1410,28 +1674,22 @@ export class Engine {
       }
     }
 
-    if (impact) {
-      target.vx = vx * impact.knockbackXScale;
-      target.vy = -velocityPx(impact.knockbackUpTilesPerFrame);
-    } else {
-      target.vx = dir * Math.sqrt(2 * AIR_DRAG_PX * CONFIG.throwing.knockbackDistanceTiles * TILE);
-      target.vy = -Math.sqrt(2 * GRAVITY_PX * CONFIG.throwing.knockbackHeightTiles * TILE);
-    }
+    target.vx = body.kind === 'rope' ? dir * velocityPx(ROPE.impact.knockbackXTilesPerFrame)
+      : vx * impact.knockbackXScale;
+    target.vy = -velocityPx(impact.knockbackUpTilesPerFrame);
     if (target.vy !== 0) target.onGround = false;
     if (!target.alive) {
       this.launchFromImpact(target, body);
       return;
     }
 
-    target.impactInvincibilityFrames = (impact ?? CONFIG.bomb.contact).invincibilityFrames;
-    if (impact) {
-      if (impact.stunFrames > 0) target.stunT = impact.stunFrames * FIXED_DT;
-    } else {
-      target.stunT = isThrower ? CONFIG.throwing.throwerStunSeconds : WHIP.stunDuration;
-    }
+    target.impactInvincibilityFrames = target.kind === 'caveman'
+      ? impact.enemyInvincibilityFrames ?? impact.invincibilityFrames
+      : impact.invincibilityFrames;
+    if (impact.stunFrames > 0) target.stunT = impact.stunFrames * FIXED_DT;
     if ('charging' in target) {
       target.charging = false;
-    } else if (isThrower || (impact && target.human && impact.stunFrames > 0)) {
+    } else if (isThrower || (target.human && impact.stunFrames > 0)) {
       target.hanging = false;
       target.jumping = false;
       this.dropHeldAfterThrownHit(target);
@@ -1442,9 +1700,9 @@ export class Engine {
   private pushThrownCorpse(
     corpse: { x: number; y: number; w: number; h: number; vx: number; vy: number; onGround: boolean },
     thrownVx: number,
-    impact: ObjectImpact | null,
+    impact: ObjectImpact,
   ) {
-    corpse.vx = thrownVx * (impact?.corpseKnockbackXScale ?? CONFIG.throwing.corpsePushSpeedScale);
+    corpse.vx = thrownVx * impact.corpseKnockbackXScale;
     corpse.vy = -CONFIG.throwing.corpsePushUpVyTilesPerSecond * TILE;
     corpse.onGround = false;
   }
@@ -1517,6 +1775,8 @@ export class Engine {
   // --- whip combat ---
 
   private applyWhipImpulse(target: Projectile, attacker: PlayerState): 1 | -1 {
+    if ('human' in target) this.knockOffRope(target);
+    if ('hp' in target) target.blastMotion = undefined;
     const dx = target.x + target.w / 2 - (attacker.x + attacker.w / 2);
     const dir = dx === 0 ? attacker.facing : dx < 0 ? -1 : 1;
     const speed = velocityPx(WHIP.impulseTilesPerFrame * projectileProfile(target).weight);
@@ -1660,6 +1920,7 @@ export class Engine {
       }
     }
     if (!best) return;
+    if ('hp' in best) best.blastMotion = undefined;
     if (best.kind !== 'bomb') {
       this.thrownEntities.delete(best);
       this.impactContacts.delete(best);
@@ -1699,9 +1960,10 @@ export class Engine {
   // Release precedes this tick's jump and player movement. The projectile
   // takes its first gravity step on the next update, before displacement.
   private launch(p: PlayerState, item: Projectile, fromHang: boolean) {
+    const { keys } = this.inputFor(p.id);
     this.emitSound('throw');
-    const down = this.keys.has('KeyS') && !p.onGround;
-    const up = this.keys.has('KeyW') && !down;
+    const down = keys.has('KeyS') && !p.onGround;
+    const up = keys.has('KeyW') && !down;
     const base = CONFIG.throwing.base;
     const playerBody = item.kind === 'dummy' || ('human' in item && item.alive);
     let inherit = !playerBody;
@@ -1717,8 +1979,8 @@ export class Engine {
       inherit = false;
     } else if (!playerBody && 'hp' in item && !item.alive) {
       // The dummy always uses the player launch, including after death.
-      const running = (this.keys.has('KeyA') || this.keys.has('KeyD')) &&
-        !(this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+      const running = (keys.has('KeyA') || keys.has('KeyD')) &&
+        !(keys.has('ShiftLeft') || keys.has('ShiftRight'));
       const b = CONFIG.throwing.body;
       x = TILE * (down ? (running ? b.runDownForwardVx : b.downForwardVx)
         : up ? p.jumping ? (running ? b.runJumpUpVx : b.jumpUpVx) : b.standUpVx
@@ -1777,6 +2039,7 @@ export class Engine {
   }
 
   private throwNewBomb(p: PlayerState, mode: 'throw' | 'place' | 'hang') {
+    const { keys } = this.inputFor(p.id);
     const { widthTiles, heightTiles, nativeLaunch: launch } = CONFIG.bomb;
     const place = mode === 'place';
     // Coordinates are left edge and feet. The measured center is independent of crouch hitbox height.
@@ -1799,7 +2062,7 @@ export class Engine {
       this.launch(p, bomb, true);
     } else {
       if (!place) this.emitSound('throw');
-      const vy = this.keys.has('KeyS') ? launch.down : this.keys.has('KeyW') ? launch.up : launch.forward;
+      const vy = keys.has('KeyS') ? launch.down : keys.has('KeyW') ? launch.up : launch.forward;
       bomb.vx = p.facing * velocityPx(place ? launch.crouch.vx : launch.vx);
       bomb.vy = -velocityPx(place ? launch.crouch.vy : vy);
       if (this.impactDebug.enabled) this.impactDebug.release(bomb, FIXED_DT, bomb.vx, bomb.vy, 1, 0, 0);
@@ -1825,79 +2088,88 @@ export class Engine {
     this.tossedPutdowns.delete(bomb);
     this.thrownEntities.delete(bomb);
     this.activeDebugFlightTraces.delete(bomb);
-    this.detonateBomb(bomb);
-    this.explosions.push({ x: bomb.x + bomb.w / 2, y: bomb.y - bomb.h / 2, age: 0 });
+    this.explosionEffects.detonate(bomb.x + bomb.w / 2, bomb.y - bomb.h / 2);
     this.emitSound('bombExplode');
     return true;
   }
 
-  // Official blast: square region +-blastRadiusTiles around the bomb centre
-  // (ENT_TYPE_FX_EXPLOSION is 4x4 tiles; "radius ~2 tiles in all directions").
-  // Border tiles are FLOOR_BORDERTILE-equivalent bedrock and never break.
-  private detonateBomb(bomb: PropState) {
-    const cx = bomb.x + bomb.w / 2;
-    const cy = bomb.y - bomb.h / 2;
-    const r = CONFIG.bomb.blastRadiusTiles * TILE;
-    const blast = { x: cx - r, y: cy - r, w: r * 2, h: r * 2 };
-    const tx0 = Math.max(1, Math.floor(blast.x / TILE));
-    const tx1 = Math.min(this.level.w - 2, Math.floor((blast.x + blast.w) / TILE));
-    const ty0 = Math.max(1, Math.floor(blast.y / TILE));
-    const ty1 = Math.min(this.level.h - 2, Math.floor((blast.y + blast.h) / TILE));
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        if (overlaps(blast, { x: tx * TILE, y: ty * TILE, w: TILE, h: TILE })) {
-          this.level.solid[tx + ty * this.level.w] = 0;
+  private destroyBlastTerrain(bx: number, by: number) {
+    const { w, h, solid } = this.level;
+    // Work in tiles. Allow for rounding when subtracting world coordinates at tangency.
+    const radius = CONFIG.bomb.terrainRadiusTiles + Number.EPSILON * Math.max(1, Math.abs(bx), Math.abs(by));
+    const radiusSquared = radius * radius;
+    // Include touching edges on both sides, excluding the indestructible perimeter.
+    const x0 = Math.max(1, Math.ceil(bx - radius) - 1);
+    const x1 = Math.min(w - 2, Math.floor(bx + radius));
+    const y0 = Math.max(1, Math.ceil(by - radius) - 1);
+    const y1 = Math.min(h - 2, Math.floor(by + radius));
+    for (let y = y0; y <= y1; y++) {
+      const dy = Math.max(Math.abs(y + 0.5 - by) - 0.5, 0);
+      for (let x = x0; x <= x1; x++) {
+        const dx = Math.max(Math.abs(x + 0.5 - bx) - 0.5, 0);
+        const index = x + y * w;
+        if (solid[index] && dx * dx + dy * dy <= radiusSquared) {
+          solid[index] = 0;
+          this.explosionEffects.breakTile(x, y, this.level.material[index]);
         }
       }
     }
-    const knock = (e: Projectile, alive: boolean) => {
-      const box = { x: e.x, y: e.y - e.h, w: e.w, h: e.h };
-      if (!overlaps(blast, box)) return;
-      const impulse = CONFIG.bomb.blastImpulse;
-      const dx = (e.x + e.w / 2 - cx) / TILE;
-      // Treat a common floor as level even for different collider heights.
-      // Otherwise use centre distance. Keep the original square hit test.
-      const dy = e.y === bomb.y ? 0 : (e.y - e.h / 2 - cy) / TILE;
-      const distance = Math.hypot(dx, dy);
-      const speed = Math.max(0, impulse.distanceOrigin - distance) / impulse.divisor;
-      e.vx = (dx < 0 ? -1 : 1) * velocityPx(speed);
-      const kind = e.kind === 'player' ? 'dummy' : e.kind;
-      // Only the level one-tile separation was measured. Avoid extending
-      // this vertical sample to a different distance or elevation.
-      const sampled = Math.abs(dy) < 1e-9 && Math.abs(distance - impulse.sampleDistance) < 1e-9 &&
-        (kind === 'rock' || kind === 'caveman' || kind === 'dummy');
-      e.vy = sampled ? -velocityPx(impulse.upAtSample[kind]) : -impulse.fallbackUpTilesPerSecond * TILE;
-      e.onGround = false;
-      this.bounceFriction.delete(e);
-      this.transferOwner(e, bomb, 'blast');
-      if (alive) this.blastDamageEntity(e);
-      this.queueBodyHit(e, true);
-    };
-    for (const p of this.players) knock(p, p.alive);
-    for (const e of this.enemies) knock(e, e.alive);
-    for (const prop of this.props) if (prop !== bomb) knock(prop, false);
   }
 
-  private blastDamageEntity(e: { x: number; y: number; w: number; h: number }) {
+  private detonateBomb(bomb: PropState) {
+    const cx = bomb.x + bomb.w / 2;
+    const cy = bomb.y - bomb.h / 2;
+    this.destroyBlastTerrain(cx / TILE, cy / TILE);
+
+    const r = CONFIG.bomb.blastRadiusTiles * TILE;
+    const blast = { x: cx - r, y: cy - r, w: r * 2, h: r * 2 };
+    const knock = (e: Projectile) => {
+      const box = { x: e.x, y: e.y - e.h, w: e.w, h: e.h };
+      if (!overlaps(blast, box)) return;
+      // The engine stores feet. Use the same logical origins on the floor
+      // and in flight, without shifting hitboxes or flattening common-floor dy.
+      const centers = CONFIG.bomb.blastImpulse.centerAboveFeetTiles;
+      const height = 'hp' in e ? centers.actor : e.kind === 'rock' ? centers.rock : e.h / (2 * TILE);
+      const dx = (e.x + e.w / 2 - cx) / TILE;
+      const dy = (cy - e.y) / TILE + height;
+      const launch = blastVelocity(dx, dy);
+      if ('human' in e) this.knockOffRope(e);
+      e.vx = velocityPx(launch.vx);
+      e.vy = -velocityPx(launch.vy);
+      e.onGround = false;
+      if ('hp' in e) {
+        // Classify at contact, before a lethal hit can change alive.
+        const playerStart = (e.kind === 'player' || e.kind === 'dummy') &&
+          (e.alive || CONFIG.bomb.blastImpulse.deadPlayerUsesStartStep);
+        e.blastMotion = playerStart ? 'playerStart' : 'flight';
+        this.thrownEntities.delete(e);
+        this.tossedPutdowns.delete(e);
+        this.justReleasedPutdowns.delete(e);
+      }
+      this.bounceFriction.delete(e);
+      this.transferOwner(e, bomb, 'blast');
+      if ('hp' in e && e.alive) {
+        this.blastDamageEntity(e);
+        if (e.alive) e.stunT = CONFIG.bomb.blastStunFrames * FIXED_DT;
+      }
+      this.queueBodyHit(e, true);
+    };
+    for (const p of this.players) knock(p);
+    for (const e of this.enemies) knock(e);
+    for (const prop of this.props) if (prop !== bomb && prop.alive) knock(prop);
+  }
+
+  private blastDamageEntity(e: PlayerState | EnemyState) {
     if ('human' in e) {
-      this.damagePlayer(e as PlayerState, CONFIG.bomb.blastDamage, e.x + e.w / 2, e.y - e.h / 2);
+      this.damagePlayer(e, CONFIG.bomb.blastDamage, e.x + e.w / 2, e.y - e.h / 2);
       return;
     }
-    const enemy = e as EnemyState;
+    const enemy = e;
     enemy.hp = Math.max(0, enemy.hp - CONFIG.bomb.blastDamage);
     if (enemy.hp === 0) {
       enemy.alive = false;
       enemy.stunT = 0;
       this.emitSound('enemyDie');
-    }
-  }
-
-  private stepExplosions(dt: number) {
-    const duration = CONFIG.bomb.explosionFrameCount * CONFIG.bomb.explosionFrameIntervalUpdates * FIXED_DT;
-    for (let index = this.explosions.length - 1; index >= 0; index--) {
-      const explosion = this.explosions[index];
-      explosion.age += dt;
-      if (explosion.age >= duration) this.explosions.splice(index, 1);
     }
   }
 
@@ -2089,13 +2361,15 @@ export class Engine {
   }
 
   private updateLook(p: PlayerState, dt: number) {
-    const still = !this.keys.has('KeyA') && !this.keys.has('KeyD');
+    const { keys } = this.inputFor(p.id);
+    const still = !keys.has('KeyA') && !keys.has('KeyD');
     const canLook = p.onGround && still;
-    const up = canLook && !p.crouching && this.keys.has('KeyW');
-    const down = canLook && p.crouching && this.keys.has('KeyS');
+    const up = canLook && !p.crouching && keys.has('KeyW');
+    const down = canLook && p.crouching && keys.has('KeyS');
     p.lookUp = up;
     p.lookUpT = up ? p.lookUpT + dt : 0;
 
+    if (p.id !== this.players[0].id) return;
     this.lookDir = up ? -1 : down ? 1 : 0;
     if (this.lookDir !== 0) this.lookT += dt;
     else this.lookT = 0;

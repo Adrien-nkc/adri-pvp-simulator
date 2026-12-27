@@ -37,8 +37,37 @@ interface MovementAttribution {
   ownerId: number | null; // transient, including while carried
 }
 
+interface ActorMotion extends MovementAttribution {
+  blastMotion?: 'playerStart' | 'flight'; // cleared on rest or another launch
+}
+
+// Projectiles use the same bottom-left coordinates as props, but cannot
+// be picked up or pushed. Deployed ropes are non-solid vertical spans.
+export interface RopeProjectile extends Rect {
+  kind: 'rope';
+  id: number;
+  ownerId: number;
+  facing: 1 | -1;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  onGround: boolean;
+  ageFrames: number;
+}
+
+export interface RopeState {
+  id: number;
+  x: number; // center X in pixels
+  top: number;
+  bottom: number;
+  segments: number;
+  ageFrames: number;
+  complete: boolean;
+}
+
 // x, y = bottom-left corner of the player's feet (pixels).
-export interface PlayerState extends MovementAttribution {
+export interface PlayerState extends ActorMotion {
   id: number;
   kind: ActorKind;
   x: number;
@@ -55,9 +84,15 @@ export interface PlayerState extends MovementAttribution {
   lookUp: boolean; // W-look anim active (standing still, not crouched)
   lookUpT: number; // seconds since look-up started (tilt once, then hold)
   hanging: boolean;
+  onRope: number | null;
+  ropeCount: number;
+  floorJumpFrames: number;
+  ropeJumping: boolean;
+  fallDistance: number; // pixels descended since the last support or grab
   hangDir: 1 | -1; // direction of the wall being held
   noGrabT: number; // re-grab suppression after S+Space drop or whip-off ledge
   animT: number; // animation-cycle timer
+  movingAgainstWall: boolean; // keep the locomotion animation while physically blocked
   human: boolean; // false = dummy/npc, no input
   hp: number;
   maxHp: number;
@@ -74,7 +109,7 @@ export interface PlayerState extends MovementAttribution {
 }
 
 // x, y = bottom-left corner of feet (pixels).
-export interface EnemyState extends MovementAttribution {
+export interface EnemyState extends ActorMotion {
   id: number;
   kind: 'caveman';
   x: number;
@@ -119,7 +154,7 @@ export type Movable = PlayerState | EnemyState | PropState;
 
 // The co-op dummy and player share the same material and impact profile.
 export function projectileProfile(body: Movable) {
-  if ('hp' in body && !body.alive && body.kind === 'caveman') return CONFIG.objectPhysics.corpse;
+  if (body.kind === 'caveman' && !body.alive && !body.blastMotion) return CONFIG.objectPhysics.corpse;
   const kind = body.kind === 'npc' || body.kind === 'player' ? 'dummy' : body.kind;
   return kind === 'bomb' ? CONFIG.bomb : CONFIG.objectPhysics[kind];
 }

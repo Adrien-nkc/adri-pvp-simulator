@@ -311,7 +311,9 @@ for (const kind of ['rock', 'caveman', 'player', 'dummy'] as const) {
       bomb.fuseT = FIXED_DT;
       tick();
       close(item.vx / unit, Math.sign(dx) * (3 - Math.abs(dx)) / 9);
-      close(-item.vy / unit, Math.abs(dx) !== 1 ? .1 : kind === 'rock' ? .249 : .206);
+      // GROUND_TESTS.md:1-7 replace the rounded .249/.206 and off-sample
+      // .10 fallback. Vertical force is independent of horizontal range.
+      close(-item.vy / unit, kind === 'rock' ? 2.24 / 9 : 1.85 / 9);
       assert.equal(item.ownerId, p.id);
       if ('hp' in item) assert.equal(item.hp, 0);
     });

@@ -1,14 +1,21 @@
 const ctxStub = new Proxy({}, { get: (_t,p)=>(p==='canvas'?{}:()=>{}), set: ()=>true });
 (globalThis as any).document = { createElement: () => ({ width:0, height:0, getContext: () => ctxStub }) };
 (globalThis as any).__dbgRope = true;
-import { Engine } from '../src/game/engine';
+import { Engine, FIXED_DT } from '../src/game/engine';
+import { CONFIG } from '../src/game/config';
 import { TILE } from '../src/game/types';
-const DT = 1/60;
+const DT = FIXED_DT;
 const eng = new Engine();
-eng.enemies=[]; eng.items=[];
-eng.ropes.push({ id:99999, x:500, top:100, bottom:1150, minY:140, maxY:34*TILE-10, layer:0, dead:false });
+eng.enemies.length = 0;
+eng.props.length = 0;
 const p = eng.players[0];
-p.x=500; p.y=34*TILE-1; p.onGround=true; p.alive=true;
+p.x = 500;
+p.y = CONFIG.groundTopRow * TILE;
+p.onGround = true;
+eng.setKey('KeyL', true);
+eng.update(DT);
+eng.setKey('KeyL', false);
+for (let i = 0; i < 60; i++) eng.update(DT);
 eng.setKey('KeyW', true);
 for (let i=0;i<56;i++){
   const press = i%6===0;

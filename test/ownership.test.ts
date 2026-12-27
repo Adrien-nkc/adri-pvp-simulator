@@ -110,9 +110,9 @@ test('planted source survives rest and blast launches a rock which launches a co
   assert.equal(bomb.ownerId, null);
   assert.equal(bomb.damageSourceId, p.id);
   Object.assign(rock, { alive: true, onGround: true, x: 12 * TILE, y: 20 * TILE });
-  // The measured blast now sends the rock ~0.228 tiles/frame without
-  // airborne drag. Place the corpse under that arc, outside the blast.
-  Object.assign(enemy, { alive: false, hp: 0, x: 25.5 * TILE, vx: 0 });
+  // The Phase 5 vertical force replaces the .10 fallback. The higher arc
+  // reaches the corpse's height at x=30 on step 80, well outside the blast.
+  Object.assign(enemy, { alive: false, hp: 0, x: 30 * TILE, vx: 0 });
   bomb.fuseT = FIXED_DT;
   tick();
   assert.equal(game.explosions.length, 1);

@@ -19,11 +19,12 @@ const ctxStub = new Proxy(
 };
 
 import { Engine } from '../src/game/engine';
-import { TILE, PLAYER_H } from '../src/game/types';
+import { CONFIG } from '../src/game/config';
+import { TILE } from '../src/game/types';
 import type { PlayerState } from '../src/game/types';
 
 const DT = 1 / 60;
-const GROUND_Y = 34 * TILE; // front-layer ground surface (feet y)
+const GROUND_Y = CONFIG.groundTopRow * TILE;
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = '') {
@@ -42,30 +43,26 @@ function place(p: PlayerState, x: number, y: number) {
   p.facing = 1;
   p.alive = true;
   p.hp = p.maxHp;
-  p.layer = 0;
   p.crouching = false;
-  p.wantsCrouch = false;
-  p.walking = false;
   p.onGround = false;
-  p.coyoteT = 0;
   p.onRope = null;
-  p.ropeLockT = 0;
-  p.heldId = null;
-  p.hurtT = 0;
+  p.ropeJumping = false;
+  p.held = null;
   p.stunT = 0;
 }
 
 function arena() {
   const eng = new Engine();
-  eng.enemies = [];
-  eng.items = [];
-  eng.particles = [];
-  eng.texts = [];
+  eng.enemies.length = 0;
+  eng.props.length = 0;
+  // This lab needs flat ground, not the test room staircase or its bedrock row.
+  const { solid, w } = eng.level;
+  for (let row = 1; row < CONFIG.groundTopRow; row++) solid.fill(0, row * w + 1, (row + 1) * w - 1);
   const p = eng.players[0];
-  // Tall test rope at x=500 spanning almost the whole level.
+  // Synthetic tall span for sustained climbing, independent of deployment length.
   eng.ropes.push({
-    id: 99999, x: 500, top: 100, bottom: 1150,
-    minY: 140, maxY: GROUND_Y - 10, layer: 0, dead: false,
+    id: 99999, x: 500, top: 2 * TILE, bottom: GROUND_Y,
+    segments: CONFIG.groundTopRow - 2, ageFrames: 0, complete: true,
   });
   return { eng, p };
 }
@@ -115,7 +112,7 @@ function run(eng: Engine, seconds: number, onFrame?: (frame: number) => void) {
 {
   console.log('Test 2: W grabs rope and climbs');
   const { eng, p } = arena();
-  place(p, 500, GROUND_Y - 1);
+  place(p, 500, GROUND_Y);
   p.onGround = true;
   eng.setKey('KeyW', true);
   run(eng, 0.5);
@@ -127,12 +124,12 @@ function run(eng: Engine, seconds: number, onFrame?: (frame: number) => void) {
   eng.setKey('KeyW', false);
 }
 
-// --- Test 2b: S in air grabs rope; S on ground only crouches ---
+// --- Test 2b: W alone initiates a grab. S descends only after attachment. ---
 {
   console.log('Test 2b: S grab rules');
   const { eng, p } = arena();
   // On ground: S should crouch, not grab.
-  place(p, 500, GROUND_Y - 1);
+  place(p, 500, GROUND_Y);
   p.onGround = true;
   eng.setKey('KeyS', true);
   run(eng, 0.4);
@@ -140,11 +137,17 @@ function run(eng: Engine, seconds: number, onFrame?: (frame: number) => void) {
   check('S on ground crouches', p.crouching === true);
   eng.setKey('KeyS', false);
 
-  // In air: S overlapping rope grabs it.
+  // The old airborne S grab is superseded by the W-only control rule.
   place(p, 500, 500);
   eng.setKey('KeyS', true);
   run(eng, 0.3);
-  check('S in air grabs rope', p.onRope === 99999, `onRope=${p.onRope}`);
+  check('S in air cannot grab rope', p.onRope == null && p.vy > 0, `onRope=${p.onRope}`);
+  eng.setKey('KeyS', false);
+  eng.setKey('KeyW', true);
+  eng.update(DT);
+  check('W grabs during a fall', p.onRope === 99999, `onRope=${p.onRope}`);
+  eng.setKey('KeyW', false);
+  eng.setKey('KeyS', true);
   const yMid = p.y;
   run(eng, 0.6);
   check('S climbs down', p.y > yMid + 30, `y ${yMid.toFixed(0)} -> ${p.y.toFixed(0)}`);
@@ -152,17 +155,17 @@ function run(eng: Engine, seconds: number, onFrame?: (frame: number) => void) {
 }
 
 // --- Test 3: W + spamming Space climbs faster than W alone ---
-function climbTest(spamSpace: boolean) {
+function climbTest(period = 0, hold = 0) {
   const { eng, p } = arena();
-  place(p, 500, GROUND_Y - 1);
+  place(p, 500, GROUND_Y);
   p.onGround = true;
   eng.setKey('KeyW', true);
   const y0 = p.y;
   const T = 1.5;
   const frames = Math.round(T / DT);
   for (let i = 0; i < frames; i++) {
-    if (spamSpace && i % 6 === 0) eng.setKey('Space', true);
-    if (spamSpace && i % 6 === 3) eng.setKey('Space', false);
+    if (period && i % period === 0) eng.setKey('Space', true);
+    if (period && i % period === hold) eng.setKey('Space', false);
     eng.update(DT);
   }
   eng.setKey('KeyW', false);
@@ -171,8 +174,12 @@ function climbTest(spamSpace: boolean) {
 }
 {
   console.log('Test 3: W+Space faster than W alone');
-  const wOnly = climbTest(false);
-  const wSpace = climbTest(true);
+  const wOnly = climbTest();
+  // The old six-frame rhythm assumed rising regrabs. Pin its full travel
+  // and keep the speed benchmark for jumps timed to the falling window.
+  const rapid = climbTest(6, 3);
+  check('six-frame taps climb the predicted distance', Math.abs(rapid / TILE - 6.43804726) < 1e-6, String(rapid));
+  const wSpace = climbTest(17, 12);
   console.log(`  climb W-only=${wOnly.toFixed(1)}px  W+Space=${wSpace.toFixed(1)}px`);
   check('W+Space climbs noticeably faster', wSpace > wOnly * 1.15,
     `wOnly=${wOnly.toFixed(1)} wSpace=${wSpace.toFixed(1)}`);
@@ -180,16 +187,12 @@ function climbTest(spamSpace: boolean) {
 
 // --- Test 4: run/walk 10 tiles timing ---
 function timeTenTiles(walk: boolean) {
-  const eng = new Engine();
-  eng.enemies = [];
-  eng.items = [];
-  const p = eng.players[0];
-  place(p, 20 * TILE, GROUND_Y - 1);
+  const { eng, p } = arena();
+  place(p, 20 * TILE, GROUND_Y);
   p.onGround = true;
   eng.setKey('KeyD', true);
   if (walk) eng.setKey('ShiftLeft', true);
   const startX = p.x;
-  const target = startX + 10 * TILE;
   let frames = 0;
   while (p.x - startX < 10 * TILE && frames < 60 * 6) {
     eng.update(DT);

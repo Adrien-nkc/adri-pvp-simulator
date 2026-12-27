@@ -1,5 +1,6 @@
-import { FIXED_DT, getWhipBox, getWhipPhase, type Engine } from './engine';
+import { FIXED_DT, getWhipBox, getWhipPhase, whipDuration, type Engine } from './engine';
 import { CONFIG } from './config';
+import { explosionFrame } from './explosionEffects';
 import { TILE, type BloodParticle, type EnemyState, type PlayerState, type PropState } from './types';
 
 export interface RenderImages {
@@ -11,6 +12,7 @@ export interface RenderImages {
   blood: HTMLImageElement;
   bg: HTMLImageElement;
   fxExplosion?: HTMLImageElement;
+  rubble?: HTMLImageElement;
 }
 
 const WALK_FRAMES = 8; // frames 2-9
@@ -20,7 +22,7 @@ function frameIndex(p: PlayerState): number {
   const fps = CONFIG.player.walkAnimFps;
   // Official ENT_TYPE_CHAR key 19: 6-frame hand/arm whip swing (row 4, cols 0-5).
   if (p.whipT > 0) {
-    const prog = Math.max(0, Math.min(0.999, 1 - p.whipT / CONFIG.whip.duration));
+    const prog = Math.max(0, Math.min(0.999, 1 - p.whipT / whipDuration(p)));
     const cells = CONFIG.playerWhipCells;
     const cell = cells[Math.floor(prog * cells.length)];
     return cell[1] * 16 + cell[0];
@@ -30,6 +32,12 @@ function frameIndex(p: PlayerState): number {
     const cell = p.onGround ? CONFIG.dummyCorpseGroundCell : CONFIG.dummyCorpseAirCell;
     return cell[1] * 16 + cell[0];
   }
+  if (p.onRope != null) {
+    const rope = CONFIG.rope;
+    const step = Math.floor(p.animT * rope.climbFps) % rope.climbFrames;
+    const col = p.vy === 0 ? rope.restColumn : p.vy < 0 ? step : rope.climbFrames - 1 - step;
+    return rope.climbRow * 16 + col;
+  }
   if (p.hanging) {
     return 56 + Math.floor(p.animT * fps) % 4; // frames 57-60
   }
@@ -38,7 +46,7 @@ function frameIndex(p: PlayerState): number {
     return 148 + Math.floor(p.animT * fps) % 4; // frames 149-152
   }
   if (p.crouching) {
-    if (Math.abs(p.vx) > 0) {
+    if (p.movingAgainstWall || Math.abs(p.vx) > 0) {
       return 21 + Math.floor(p.animT * CONFIG.player.crawlAnimFps) % 7; // frames 22-28
     }
     return 18; // ducked frame 19
@@ -50,7 +58,7 @@ function frameIndex(p: PlayerState): number {
     );
     return CONFIG.player.lookUpStartFrame + f; // frames 129-132, holds 132
   }
-  if (Math.abs(p.vx) > 0) {
+  if (p.movingAgainstWall || Math.abs(p.vx) > 0) {
     return 1 + Math.floor(p.animT * fps) % WALK_FRAMES; // frames 2-9
   }
   // Official "Hold" pose while carrying and standing still. Walk, jump, fall
@@ -87,14 +95,14 @@ function drawWhip(
   }
   if (img.naturalWidth > 0) {
     const fs = img.naturalWidth / 16;
-    const elapsed = CONFIG.whip.duration - p.whipT;
+    const elapsed = whipDuration(p) - p.whipT;
     let col: number;
     if (phase === 'back') {
       const prog = Math.max(0, Math.min(0.999, elapsed / CONFIG.whip.backDuration));
       const cols = CONFIG.whipLashBackCols;
       col = cols[Math.floor(prog * cols.length)];
     } else {
-      const fwdDur = CONFIG.whip.duration - CONFIG.whip.backDuration;
+      const fwdDur = whipDuration(p) - CONFIG.whip.backDuration;
       const prog = Math.max(0, Math.min(0.999, (elapsed - CONFIG.whip.backDuration) / fwdDur));
       const cols = CONFIG.whipLashFwdCols;
       col = cols[Math.floor(prog * cols.length)];
@@ -209,12 +217,31 @@ function drawProp(ctx: CanvasRenderingContext2D, itemsImg: HTMLImageElement, pro
   }
 }
 
+function drawRopes(ctx: CanvasRenderingContext2D, image: HTMLImageElement, engine: Engine, alpha: number) {
+  if (!image.naturalWidth) return;
+  const spec = CONFIG.rope;
+  const cell = image.naturalWidth / 16;
+  const height = spec.segmentHeight * TILE;
+  for (const rope of engine.ropes) {
+    for (let i = 0; i < rope.segments; i++) {
+      const last = i === rope.segments - 1;
+      const sprite = i === 0 ? (last ? spec.singleCell : spec.anchorCell)
+        : !last ? spec.middleCell : rope.complete ? spec.endCell : spec.unrollingCell;
+      ctx.drawImage(image, sprite[0] * cell, sprite[1] * cell, cell, cell,
+        rope.x - TILE / 2, rope.top + i * height, TILE, height);
+    }
+  }
+  for (const shot of engine.ropeProjectiles) {
+    const cx = shot.x + shot.w / 2;
+    const cy = ix(shot.y, shot.prevY, alpha) - shot.h / 2;
+    ctx.drawImage(image, spec.shotCell[0] * cell, spec.shotCell[1] * cell, cell, cell,
+      cx - TILE / 2, cy - TILE / 2, TILE, TILE);
+  }
+}
+
 function drawExplosion(ctx: CanvasRenderingContext2D, image: HTMLImageElement | undefined, explosion: Engine['explosions'][number]) {
   if (!image || image.naturalWidth === 0) return;
-  const frame = Math.min(
-    CONFIG.bomb.explosionFrameCount - 1,
-    Math.floor(explosion.age / (FIXED_DT * CONFIG.bomb.explosionFrameIntervalUpdates)),
-  );
+  const frame = explosionFrame(explosion.ageFrames);
   const cols = image.naturalWidth / CONFIG.bomb.explosionCellPx;
   const cellX = frame % cols;
   const cellY = Math.floor(frame / cols);
@@ -230,6 +257,50 @@ function drawExplosion(ctx: CanvasRenderingContext2D, image: HTMLImageElement | 
     size,
     size,
   );
+}
+
+function drawSmoke(ctx: CanvasRenderingContext2D, sheet: HTMLImageElement, engine: Engine, a: number) {
+  const clouds = engine.explosionEffects.smoke;
+  if (!clouds.length || !sheet.naturalWidth) return;
+  const cs = CONFIG.blood.cellPx; // shared fx_small atlas
+  ctx.save();
+  for (const cloud of clouds) {
+    const [col, row] = cloud.profile.cell;
+    const x = ix(cloud.x, cloud.prevX, a);
+    const y = ix(cloud.y, cloud.prevY, a);
+    ctx.globalAlpha = cloud.opacity;
+    ctx.drawImage(sheet, col * cs, row * cs, cs, cs,
+      x - cloud.size / 2, y - cloud.size / 2, cloud.size, cloud.size);
+  }
+  ctx.restore();
+}
+
+function drawDebris(ctx: CanvasRenderingContext2D, images: RenderImages, engine: Engine, a: number) {
+  if (!images.rubble?.naturalWidth) return;
+  const { rubbleCellPx: cs, flame, secondary } = CONFIG.explosionEffects;
+  const small = CONFIG.blood.cellPx;
+  for (const piece of engine.explosionEffects.debris) {
+    const [col, row] = CONFIG.terrainMaterials[piece.material].rubbleCell;
+    const x = ix(piece.x, piece.prevX, a);
+    const y = ix(piece.y, piece.prevY, a);
+    ctx.save();
+    ctx.translate(x, y);
+    if (piece.primary && piece.ageFrames < flame.fadeFrames && images.blood.naturalWidth) {
+      // The hot edge trails the velocity, independently of rubble rotation.
+      ctx.save();
+      ctx.rotate(Math.atan2(piece.vy, piece.vx));
+      ctx.globalAlpha = flame.opacity * (1 - piece.ageFrames / flame.fadeFrames);
+      const w = piece.w * flame.length;
+      const h = piece.h * flame.width;
+      ctx.drawImage(images.blood, flame.cell[0] * small, flame.cell[1] * small, small, small,
+        piece.w / 2 - w, -h / 2, w, h);
+      ctx.restore();
+    }
+    if (!piece.primary) ctx.globalAlpha = Math.min(1, (piece.lifeFrames - piece.ageFrames) / secondary.fadeFrames);
+    ctx.rotate(piece.angle - (piece.ageFrames ? (1 - a) * piece.spin : 0));
+    ctx.drawImage(images.rubble, col * cs, row * cs, cs, cs, -piece.w / 2, -piece.h / 2, piece.w, piece.h);
+    ctx.restore();
+  }
 }
 
 function drawEnemy(
@@ -416,7 +487,7 @@ export function renderScene(
 
   // tiles: pass 1 = inner fill (border_main for perimeter walls, floor_cave for interior),
   //        pass 2 = edge trim overlays centered on exposed boundaries.
-  const { w, h, solid } = engine.level;
+  const { w, h, solid, material } = engine.level;
   const isSolid = (tx: number, ty: number) =>
     tx >= 0 && ty >= 0 && tx < w && ty < h && solid[tx + ty * w] === 1;
   const isBorderTile = (tx: number, ty: number) =>
@@ -442,11 +513,14 @@ export function renderScene(
             tx * TILE, ty * TILE, TILE, TILE,
           );
         } else {
+          const filter = CONFIG.terrainMaterials[material[tx + ty * w]].filter;
+          if (filter !== 'none') ctx.filter = filter;
           ctx.drawImage(
             images.floor,
             inner[0] * cs, inner[1] * cs, cs, cs,
             tx * TILE, ty * TILE, TILE, TILE,
           );
+          if (filter !== 'none') ctx.filter = 'none';
         }
       }
     }
@@ -462,6 +536,8 @@ export function renderScene(
         const tCell = useBorder ? CONFIG.borderTopCell : top;
         const bCell = useBorder ? CONFIG.borderBottomCell : bottom;
         const sCell = useBorder ? CONFIG.borderEdgeCell : side;
+        const filter = useBorder ? 'none' : CONFIG.terrainMaterials[material[tx + ty * w]].filter;
+        if (filter !== 'none') ctx.filter = filter;
 
         if (!isSolid(tx, ty - 1)) {
           ctx.drawImage(
@@ -495,6 +571,7 @@ export function renderScene(
           );
           ctx.restore();
         }
+        if (filter !== 'none') ctx.filter = 'none';
       }
     }
   } else {
@@ -508,6 +585,8 @@ export function renderScene(
     }
   }
 
+  drawRopes(ctx, images.player, engine, a);
+  drawSmoke(ctx, images.blood, engine, a);
   // Held entities are skipped here and drawn on top of their carrier below.
   const heldSet = new Set(
     engine.players.map(p => p.held).filter((h): h is NonNullable<typeof h> => h !== null),
@@ -535,6 +614,7 @@ export function renderScene(
       drawProp(ctx, images.items, held, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
     }
   }
+  drawDebris(ctx, images, engine, a);
   for (const explosion of engine.explosions) drawExplosion(ctx, images.fxExplosion, explosion);
   drawBlood(ctx, images.blood, engine.blood, a);
   engine.drawDebugFlightTrace(ctx);

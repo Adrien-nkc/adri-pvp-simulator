@@ -1,22 +1,19 @@
 // All tunable values live here. Speeds marked "estimate" are starting values.
-// Phase 1 experiment summary supplied separately. 0.150 was harmless on each
-// axis. The strict cutoffs and 15 protected frames are provisional design values.
-const standardContact = {
+// CONTACT_TESTS.md:5,27 confirm strict horizontal eligibility for players.
+// Keep the symmetric vertical cutoff provisional, particularly for rising shots.
+const standardImpact = {
   minVxTilesPerFrame: 0.15,
   minVyTilesPerFrame: 0.15,
-  invincibilityFrames: 15,
-};
-const standardImpact = {
-  ...standardContact,
   damage: 1,
   stunFrames: 120,
+  invincibilityFrames: 15,
   // Supplied player measurements specify both velocity components.
   // The separate corpse gain remains a design setting, independent of weight.
   knockbackXScale: 0.8,
   corpseKnockbackXScale: 1,
   knockbackUpTilesPerFrame: 0.1,
 };
-export type ObjectImpact = typeof standardImpact;
+export type ObjectImpact = typeof standardImpact & { enemyInvincibilityFrames?: number };
 
 // Thrown-object response. Friction is the loss of horizontal speed (tiles/frame)
 // per grounded frame. Restitution applies to the normal component only.
@@ -44,6 +41,7 @@ const projectileMotion = {
 // Loose items retain their previous deceleration, independent of whip tuning.
 const looseMotion = { groundFrictionTilesPerSec2: 20, airDragTilesPerSec2: 20 };
 const rockFriction = 0.04; // PHYSICS_TEST_LOG.md:40-42
+const actorCenterAboveFeetTiles = 0.55; // standing origin, independent of the collision box
 
 // Retain the game's small, capped hop and slide for thrown bodies (estimates).
 const bodyMotion = {
@@ -87,6 +85,11 @@ export const CONFIG = {
   // straddling the exposed tile boundary. border_main.png is the separate
   // gray stone perimeter sheet (not cave dirt).
   floorSheetUrl: '/textures/world/floor_cave.png',
+  // Material is per tile. The existing room is entirely brown dirt.
+  terrainMaterials: {
+    brown: { filter: 'none', rubbleCell: [0, 0] },
+    green: { filter: 'hue-rotate(78deg)', rubbleCell: [0, 1] },
+  },
   floorCellPx: 128,
   tileInnerCell: [1, 1],   // plain wavy dirt fill (H/V wrap diff ~0.31/0.69)
   tileSurfaceCell: [5, 6], // top-exposed horizontal crust overlay (centered at y=64)
@@ -215,6 +218,26 @@ export const CONFIG = {
     holdFrame: 43, // official "Hold" pose — char_cyan.png 'holding' tile (row 2, col 11); entities.json key 1
   },
 
+  rope: {
+    startingCount: 4, // Starting inventory from README.
+    grabRangeTiles: 0.50, topGrabAboveCenterTiles: 0.50,
+    floorJumpBlockedFrames: 6, // Includes the press frame.
+    // Launch is sampled before gravity. Use the player's logical center.
+    launchUp: 0.34, centerAboveFeet: actorCenterAboveFeetTiles,
+    maxSegments: 7, firstSegmentDelay: 1, segmentInterval: 4,
+    climbStart: 0.032, climbAcceleration: 0.017, climbMax: 0.0725,
+    whipFrames: 19,
+    // Provisional hitbox estimates in tiles.
+    shotWidth: 0.20, shotHeight: 0.62, width: 0.50, segmentHeight: 1,
+    // Damage and direction measured. Tune X for ~2 tiles on a flat floor,
+    // using the standard upward impulse, stun and protection provisionally.
+    impact: { ...standardImpact, damage: 1, knockbackXTilesPerFrame: 0.09 },
+    // Existing character sheet, zero-based cells. Climb cadence is visual tuning.
+    shotCell: [12, 9], anchorCell: [13, 9], singleCell: [14, 9],
+    middleCell: [0, 12], endCell: [5, 12], unrollingCell: [4, 12],
+    climbRow: 7, climbFrames: 10, climbFps: 15, restColumn: 0,
+  },
+
   // Carry / pick up & put down (S + J while crouching).
   // Anchors are the held entity's bottom-center, in tiles relative to the
   // player's centre-x and feet-y. Body = characters (caveman, dummy); item = props.
@@ -251,17 +274,21 @@ export const CONFIG = {
   // Lit bombs use the shared thrown-object flight/collision code.
   bomb: {
     ...projectileMotion, weight: 1, friction: 0.015, elasticity: 1,
-    contact: { ...standardContact }, // shared gates, separate direct-hit response in throwing
+    impact: {
+      ...standardImpact,
+      invincibilityFrames: 0, // RANGE_TESTS.md:7, direct hits still respect active protection
+      corpseKnockbackXScale: 1.3, // legacy enemy corpse scale
+    },
     widthTiles: 0.4, heightTiles: 0.4, // Bomb Physics Lab v1.0 collision box
     spriteSizeTiles: 1.25, // original ENT_TYPE_ITEM_BOMB artwork scale
     // Native K only. Tiles per 60 Hz frame, positive Y up.
     nativeLaunch: {
       vx: 0.23, forward: 0.15, up: 0.30, down: -0.15,
-      centerAboveFeetTiles: 0.55, // 0.35 clearance plus 0.20 bomb half-height
+      centerAboveFeetTiles: actorCenterAboveFeetTiles, // 0.35 clearance plus 0.20 bomb half-height
       // Measured stationary facing right. Mirror for left and keep fixed while crawling.
       crouch: { vx: 0.15, vy: -0.075, lowerByTiles: 0.25 },
     },
-    fuseSeconds: 2.5,
+    fuseSeconds: 151 / 60, // release is age zero, all nine fuse trials disappeared at age 151
     fuseExpiryEpsilonSeconds: 1e-12, // rounding guard for fixed-step countdown
     flashFastLastSeconds: 0.5,
     flashSlowIntervalSeconds: 0.25, // approved estimate
@@ -270,17 +297,21 @@ export const CONFIG = {
     itemBottomPadPx: [28, 28] as const, // measured transparent pixels below the two bomb cells
     itemVisibleCenterPx: [63, 65] as const, // center of their shared opaque bounds in items.png
     rotationRadiusTiles: 0.625, // original visual rolling radius
-    blastRadiusTiles: 2,       // square half-extent; official ENT_TYPE_FX_EXPLOSION is 4x4 tiles, "radius ~2 tiles" (spelunky.wiki 2:Bomb)
+    terrainRadiusTiles: 1.6,   // Explosion Terrain Lab v1.0, circle touching a tile's nearest edge or corner
+    blastRadiusTiles: 2,       // square half-extent for actor and object contact only
     blastDamage: 11,           // 10 explosive + 1 fire (spelunky.wiki 2:Bomb); power bomb variant would be 3 tiles / 20 damage
+    blastStunFrames: 200,
     blastImpulse: {
-      distanceOrigin: 3, divisor: 9, // horizontal tiles/frame = (3 - distance) / 9
-      sampleDistance: 1,
-      upAtSample: { rock: 0.249, caveman: 0.206, dummy: 0.206 },
-      fallbackUpTilesPerSecond: 6, // prior estimate for all other geometry
+      distanceOrigin: 3, divisor: 9, verticalOffsetTiles: 0.80,
+      verticalDirectionAtZero: 1, // provisional upward tie-break
+      // GROUND_TESTS.md:1,3,5,7. Relative to the resting bomb center at 0.20.
+      centerAboveFeetTiles: { actor: actorCenterAboveFeetTiles, rock: 0.16 },
+      deadPlayerUsesStartStep: false, // unmeasured: use ordinary body friction and wall rebound
     },
     explosionSheetUrl: '/textures/items/fx_explosion.png',
     explosionCellPx: 256,
-    explosionFrameCount: 16, // official ENT_TYPE_FX_EXPLOSION
+    explosionFrameCount: 16,
+    explosionFirstFrameUpdates: 3,
     explosionFrameIntervalUpdates: 2,
     explosionSizeTiles: 4,
     // Hanging releases measured from the requested bomb targets. Values are
@@ -294,11 +325,48 @@ export const CONFIG = {
     },
   },
 
+  // Cosmetic only. Speeds in tiles/update, spins in radians/update at 60 Hz.
+  explosionEffects: {
+    rubbleSheetUrl: '/textures/items/fx_rubble.png',
+    rubbleCellPx: 128,
+    gravity: 0.01,
+    primary: {
+      count: 4, spread: 0.40, size: [0.30, 0.60], up: [0.10, 0.30], spin: 0.20,
+      speedX: 0.20, // symmetric design range (observed -0.20 to +0.18)
+      maxFrames: 180, // safety cleanup for missed floors, not a measured lifetime
+    },
+    secondary: {
+      count: 2, size: [0.12, 0.24], up: [0.07, 0.15], speedX: 0.07,
+      lifeFrames: [19, 33], // sample observed range as a design limit
+      spin: 0.25, fadeFrames: 7, // visual tuning
+    },
+    // Attached warmth on flying rubble, no separate emitter. These cells
+    // and the clouds use the same fx_small sheet as the blood sprite.
+    flame: { cell: [2, 5], length: 1.9, width: 1.35, opacity: 0.85, fadeFrames: 40 },
+    // Counts, radii, sizes, drift and linear growth in tiles are design choices.
+    // Opacity, growth coefficients and ordinary smoke lifetime are measured.
+    smoke: {
+      lateralDrift: 0.006, rise: [0.004, 0.014],
+      ordinary: {
+        cell: [1, 2], count: 8, spread: 1.35, size: [0.55, 1.05],
+        lifeFrames: [60, 80], growth: 0.01, opacity: 0.70,
+      },
+      white: {
+        cell: [0, 2], count: 3, spread: 0.9, size: [1.1, 1.45],
+        lifeFrames: [60, 80], growth: 0.02, opacity: 1, // only the upper lifetime bound is known
+      },
+    },
+  },
+
   // Phase 3 measurements supplied by the user. Weight scales the base
   // throw and vertical restitution, never inherited momentum or impact damage.
   bounceCutoff: 0.105, // provisional midpoint of the 0.100–0.110 interval
   objectPhysics: {
-    rock: { ...projectileMotion, weight: 1, friction: rockFriction, elasticity: 1, impact: { ...standardImpact } },
+    rock: {
+      ...projectileMotion, weight: 1, friction: rockFriction, elasticity: 1,
+      // Zero additional protection was measured for players. Preserve the enemy timer.
+      impact: { ...standardImpact, invincibilityFrames: 0, enemyInvincibilityFrames: standardImpact.invincibilityFrames },
+    },
     dummy: { ...projectileMotion, weight: 1, friction: 0.015, elasticity: 1, impact: { ...standardImpact } },
     caveman: { ...projectileMotion, weight: 0.75, friction: 0.015, elasticity: 0.5, impact: { ...standardImpact } },
     // Unmeasured crate and pot responses keep legacy axis coefficients
@@ -311,12 +379,9 @@ export const CONFIG = {
   throwing: {
     // Tiles/frame, positive up, before the first movement step.
     base: { vx: 0.23, forward: 0.12, up: 0.24, down: -0.12 },
-    // Legacy direct bomb hits only. Other projectiles use objectPhysics.
+    // Legacy values referenced by older throw tests. Impacts use entity profiles.
     damage: 1,
     throwerStunSeconds: 3,
-    knockbackDistanceTiles: 3, // estimate: total travel after impact under existing body air/floor friction
-    knockbackHeightTiles: 0.5, // estimate: small upward arc for living targets
-    corpsePushSpeedScale: 1.3, // legacy bomb-to-corpse speed scale
     corpsePushUpVyTilesPerSecond: 5, // shared small upward arc on corpse hits
     body: {
       // Legacy launch estimates (tiles/sec) retained only for unmeasured corpses.
@@ -392,9 +457,9 @@ export const CONFIG = {
 
     impulseTilesPerFrame: 0.10, // each axis, scaled by target weight
     playerStunFrames: 25, // clean whip sample, no player damage
-    stunDuration: 6,       // enemy whip stun and legacy direct bomb hits (seconds)
+    stunDuration: 6,       // enemy whip stun (seconds)
     groundFriction: 20,    // legacy corpse deceleration in tiles/sec²
-    airDrag: 20,           // legacy corpse drag and direct bomb-hit tuning
+    airDrag: 20,           // legacy corpse drag
 
     // Whipping while hanging flings the player off the ledge (estimates).
     ledgeFlingVx: 3.5,     // tiles/sec away from wall

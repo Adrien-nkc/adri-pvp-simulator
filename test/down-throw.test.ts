@@ -254,7 +254,7 @@ const pivotY = FLOOR_Y - (CONFIG.itemsCellPx - CONFIG.bomb.itemBottomPadPx[0] -
   CONFIG.bomb.itemVisibleCenterPx[1]) * restSize / CONFIG.itemsCellPx;
 let stable = true;
 const framesSeen = new Set<number>();
-for (let frame = 13; frame < 150; frame++) {
+for (let frame = 13; frame < 151; frame++) {
   renderEngine.update(FIXED_DT);
   calls.length = translations.length = rotations.length = 0;
   renderScene(ctx, renderEngine, images, 1280, 720, .5);
