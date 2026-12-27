@@ -200,6 +200,7 @@ for (const kind of ['rock', 'dummy'] as const) {
   engine.update(FIXED_DT);
   engine.setKey('KeyJ', true);
   engine.update(FIXED_DT);
+  if (kind === 'rock') for (let frame = 2; frame <= 6; frame++) engine.update(FIXED_DT);
   check(`ground S + J ${kind} still puts it down`, player.held === null && item.vy < 0,
     `held=${player.held === item} vy=${item.vy}`);
 }

@@ -60,8 +60,10 @@ function releaseRock(facing: 1 | -1, twoTilesAboveFloor: boolean) {
   eng.setKey('KeyS', true);
   eng.update(DT); // establish crouch before the put-down
   eng.setKey('KeyJ', true);
-  eng.update(DT); // release update is update 0
+  eng.update(DT);
   eng.setKey('KeyJ', false);
+  // Frame 6 includes movement update 1. Sample the held origin just before it.
+  for (let frame = 2; frame <= 5; frame++) eng.update(DT);
 
   return { eng, player, rock, expectedReleaseX, expectedReleaseY };
 }
@@ -71,7 +73,6 @@ function runFlat(facing: 1 | -1) {
   const { eng, player, rock, expectedReleaseX, expectedReleaseY } = releaseRock(facing, false);
   const releaseX = expectedReleaseX;
   const releaseY = expectedReleaseY;
-  const releaseCenter = player.x + player.w / 2 + facing * CONFIG.putDownRock.releaseForwardTiles * TILE;
   near('release center is 0.25 tile forward', (rock.x + rock.w / 2 - (player.x + player.w / 2)) / TILE * facing, 0.25);
   near('release update has no movement', (rock.x - releaseX) / TILE * facing, 0);
   near('release bottom is at feet', (player.y - releaseY) / TILE, 0);

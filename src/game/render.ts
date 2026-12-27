@@ -819,27 +819,38 @@ export function renderScene(
   }
   if (images.items.naturalWidth > 0) {
     const cs = CONFIG.itemsCellPx;
-    const drawSize = CONFIG.crate.pickupSpriteTiles * TILE;
     for (const item of engine.cratePickups) {
       if (!item.alive) continue;
       const entry = CONFIG.crate.loot.find(l => l.kind === item.kind);
       if (!entry) continue;
+      const drawSize = entry.spriteTiles * TILE;
+      const scale = drawSize / cs;
       const cx = ix(item.x, item.prevX, a) + item.w / 2;
-      const cy = ix(item.y, item.prevY, a) - item.h / 2;
+      const fy = ix(item.y, item.prevY, a);
+      const dy = fy - (cs - entry.bottomPadPx) * scale;
       ctx.drawImage(
         images.items,
         entry.cell[0] * cs, entry.cell[1] * cs, cs, cs,
-        cx - drawSize / 2, cy - drawSize / 2, drawSize, drawSize,
+        cx - drawSize / 2, dy, drawSize, drawSize,
       );
     }
   }
   for (const e of engine.enemies) {
     if (!heldSet.has(e)) drawEnemy(ctx, images.caveman, images.player, e, nowSec, a);
   }
-  for (const p of engine.players) drawPlayer(ctx, images.player, p, nowSec, a);
+  for (const p of engine.players) {
+    // A dummy carried while climbing renders behind the carrier's sprite.
+    const held = p.held;
+    if (p.onRope != null && held && 'human' in held && held.kind === 'dummy') {
+      const defaultSize = CONFIG.player.spriteBoxTiles * TILE;
+      drawPlayer(ctx, images.player, held, nowSec, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
+    }
+    drawPlayer(ctx, images.player, p, nowSec, a);
+  }
   for (const p of engine.players) {
     const held = p.held;
     if (!held) continue;
+    if (p.onRope != null && 'human' in held && held.kind === 'dummy') continue;
     if ('human' in held) {
       const defaultSize = CONFIG.player.spriteBoxTiles * TILE;
       drawPlayer(ctx, images.player, held, nowSec, a, engine.getHeldItemToolVisualSize(p, held, defaultSize));
@@ -859,6 +870,22 @@ export function renderScene(
   drawDebris(ctx, images, engine, a);
   for (const explosion of engine.explosions) drawExplosion(ctx, images.fxExplosion, explosion);
   drawBlood(ctx, images.blood, engine.blood, a);
+  if (images.items.naturalWidth > 0 && engine.pickupPopups.length > 0) {
+    const cs = CONFIG.itemsCellPx;
+    const drawSize = CONFIG.crate.pickupPopup.sizeTiles * TILE;
+    for (const pop of engine.pickupPopups) {
+      const entry = CONFIG.crate.loot.find(l => l.kind === pop.kind);
+      if (!entry) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, pop.life / pop.maxLife));
+      ctx.drawImage(
+        images.items,
+        entry.cell[0] * cs, entry.cell[1] * cs, cs, cs,
+        pop.x - drawSize / 2, pop.y - drawSize / 2, drawSize, drawSize,
+      );
+      ctx.restore();
+    }
+  }
   engine.drawDebugFlightTrace(ctx);
   engine.drawDebugGrid(ctx);
   ctx.restore();

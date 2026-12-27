@@ -208,6 +208,10 @@ test('overlapping bombs share no damage objects and each destroyed tile breaks o
 
 test('missed floor cleanup and particle overlap do not alter gameplay or blood randomness', () => {
   const game = new Engine(), control = new Engine();
+  // Crate contents roll independently at construction. Give the two worlds
+  // identical starting contents before comparing the effects of debris.
+  control.props.find(o => o.kind === 'crate')!.crateContents =
+    game.props.find(o => o.kind === 'crate')!.crateContents;
   const p = game.players[0];
   game.explosionEffects.detonate(p.x, p.y);
   for (const actor of [...game.players, ...game.enemies]) {

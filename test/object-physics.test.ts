@@ -27,6 +27,7 @@ function shot(kind: Exclude<PropKind, 'bomb'> = 'rock') {
   tick();
   game.setKey('KeyJ', false);
   game.setKey('KeyD', false);
+  if (kind === 'crate') { tick(); tick(); }
   assert.equal(player.held, null);
   assert.ok(item.vx > 0);
   player.x = 3 * TILE;
@@ -77,8 +78,9 @@ for (const kind of ['rock', 'crate', 'pot'] as const) {
   tick();
   assert.equal(item.alive, kind !== 'pot');
   if (item.alive) {
-    // Measured rock wall restitution is 0.25, previously 0.5. Crates retain 0.5.
-    close(item.vx / unit, kind === 'rock' ? -0.05 : -0.1);
+    // Both use the verified 0.25 wall factor and elasticity 1. The old
+    // crate expectation (-0.1) came from its retired 0.5 wall response.
+    close(item.vx / unit, -0.05);
     close(item.vy / unit, -0.07);
   }
   console.log('PASS wall response', kind);
@@ -409,7 +411,8 @@ for (const launch of [0.23, 0.4, 0.64]) {
 {
   const { item, tick } = shot();
   const x = item.x;
-  close((floor - item.y) / TILE, 0.189375);
+  // Replace the old .189375 sprite-tool anchor with the measured rock origin.
+  close((floor - item.y) / TILE, .55 - .25 - .02 - .14);
   for (let frame = 1; frame <= 42; frame++) {
     tick();
     if (frame === 25) {

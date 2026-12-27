@@ -158,6 +158,7 @@ function throwHeldBombAtLedge(trigger: 'KeyJ' | 'KeyK') {
   engine.update(FIXED_DT);
   engine.setKey('KeyJ', false);
   engine.setKey('KeyS', false);
+  for (let frame = 2; frame <= 6; frame++) engine.update(FIXED_DT);
   check(`${trigger}: fixture picked up a lit bomb`, player.held === bomb);
 
   const wallTx = 42;

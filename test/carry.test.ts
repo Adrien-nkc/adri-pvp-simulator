@@ -59,7 +59,7 @@ function drawCalls(eng: Engine, nowSec: number): DrawCall[] {
 function entityCell(calls: DrawCall[], eng: Engine, e: AnyEntity, img: HTMLImageElement, boxTiles: number): string {
   const box = TILE * boxTiles;
   const expectedDx = e.x + e.w / 2 - box / 2;
-  const expectedDy = e.y - box;
+  const expectedDy = 'human' in e ? e.y - CONFIG.actorCenterAboveFeetTiles * TILE - box / 2 : e.y - box;
   for (const c of calls) {
     if (c.img === img && Math.abs(c.dx - expectedDx) < 1 && Math.abs(c.dy - expectedDy) < 1) {
       return `${c.sx / 128},${c.sy / 128}`;
@@ -94,9 +94,15 @@ function crouch(eng: Engine) {
   eng.update(DT);
 }
 function pressJ(eng: Engine) {
+  const p = eng.players[0];
+  const wasEmpty = !p.held;
+  const puttingDown = p.crouching && (p.held?.kind === 'rock' || p.held?.kind === 'crate');
   eng.setKey('KeyJ', true);
   eng.update(DT);
   eng.setKey('KeyJ', false);
+  if (puttingDown || (wasEmpty && !p.held && p.crouching)) {
+    for (let frame = 2; frame <= 6; frame++) eng.update(DT);
+  }
 }
 function stand(eng: Engine) {
   eng.setKey('KeyS', false);
@@ -106,18 +112,18 @@ function isBody(e: AnyEntity): boolean {
   return 'human' in e || 'charging' in e;
 }
 function expectedX(p: PlayerState, e: AnyEntity): number {
-  const fwd = isBody(e)
-    ? CARRY.bodyFwdTiles * TILE
-    : 'kind' in e && e.kind === 'rock'
-      ? CARRY.rockHeldForwardOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE
-      : CARRY.itemFwdTiles * TILE;
-  const heldOffset = 'kind' in e && e.kind === 'rock' ? CONFIG.carry.heldItemToolDefaults.rock.xPx : 0;
-  return p.x + p.w / 2 + p.facing * fwd - e.w / 2 + p.facing * heldOffset;
+  if (e.kind === 'crate' || e.kind === 'rock') {
+    return p.x + p.w / 2 + p.facing * (e.kind === 'rock' ? .25 : .40) * TILE - e.w / 2;
+  }
+  const fwd = (isBody(e) ? CARRY.bodyFwdTiles : CARRY.itemFwdTiles) * TILE;
+  return p.x + p.w / 2 + p.facing * fwd - e.w / 2;
 }
 function expectedY(p: PlayerState, e: AnyEntity): number {
-  const lift = (isBody(e) ? CARRY.bodyLiftTiles : 'kind' in e && e.kind === 'rock' ? CARRY.rockHeldLiftTiles : CARRY.itemLiftTiles) * TILE;
-  const heldOffset = 'kind' in e && e.kind === 'rock' ? CONFIG.carry.heldItemToolDefaults.rock.yPx : 0;
-  return p.y - lift + heldOffset;
+  if (e.kind === 'crate' || e.kind === 'rock' || e.kind === 'pot') {
+    const m = CONFIG.itemMetrics[e.kind];
+    return p.y - (.55 + (p.crouching ? m.holdYCrouch : m.holdY) + m.centerOffsetY) * TILE + e.h / 2;
+  }
+  return p.y - (isBody(e) ? CARRY.bodyLiftTiles : CARRY.itemLiftTiles) * TILE;
 }
 
 // --- Case 1: pick up each prop kind, carry it, put it down ---
@@ -187,15 +193,15 @@ function expectedY(p: PlayerState, e: AnyEntity): number {
     check(`${kind}: item still at anchor while crouched`, Math.abs(prop.y - expectedY(p, prop)) < 0.5,
       `y=${prop.y.toFixed(1)} exp=${expectedY(p, prop).toFixed(1)}`);
 
-    // Put down: rocks use their measured toss; other props keep the held-height drop.
+    // Crates and rocks both toss on frame six, starting at the held origin.
     const releaseY = prop.y;
     const releaseX = prop.x;
     pressJ(eng);
     check(`${kind}: put down`, p.held === null, `held=${p.held ? 'yes' : 'no'}`);
-    if (kind === 'rock') {
-      check('rock releases from its held position', Math.abs(prop.x - releaseX) < 0.001 && Math.abs(prop.y - releaseY) < 0.001,
+    if (kind === 'rock' || kind === 'crate') {
+      check(kind + ' releases from its held position', Math.abs(prop.prevX - releaseX) < 0.001 && Math.abs(prop.prevY - releaseY) < 0.001,
         `released=(${prop.x.toFixed(1)},${prop.y.toFixed(1)}) held=(${releaseX.toFixed(1)},${releaseY.toFixed(1)})`);
-      check('rock starts with measured toss velocity', prop.vx !== 0 && prop.vy < 0,
+      check(kind + ' starts with measured toss velocity', Math.abs(prop.vx / TILE / 60 - p.facing * .08) < 1e-9 && Math.abs(prop.vy / TILE / 60 + .03) < 1e-9,
         `vx=${prop.vx.toFixed(1)} vy=${prop.vy.toFixed(1)}`);
       for (let i = 0; i < 30 && (!prop.onGround || prop.vx !== 0); i++) eng.update(DT);
     } else {

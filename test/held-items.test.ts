@@ -167,6 +167,7 @@ for (const kind of ['crate', 'pot', 'rock', 'caveman'] as const) {
     eng.update(DT);
     eng.setKey('KeyJ', false);
     eng.setKey('KeyS', false);
+    for (let frame = 2; frame <= 6; frame++) eng.update(DT);
     return p.held === pr;
   };
 

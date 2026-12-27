@@ -133,7 +133,8 @@ engine.setKey('KeyJ', true);
 engine.update(FIXED_DT);
 engine.setKey('KeyJ', false);
 engine.setKey('KeyS', false);
-check('put-down starts at the tuned held position', player.held === null && rock.x === putDownX && rock.y === putDownY,
+for (let frame = 2; frame <= 6; frame++) engine.update(FIXED_DT);
+check('put-down starts at the tuned held position', player.held === null && rock.prevX === putDownX && rock.prevY === putDownY,
   `release=${putDownX},${putDownY} actual=${rock.x},${rock.y}`);
 
 player.held = rock;
@@ -142,12 +143,12 @@ player.crouching = false;
 player.facing = 1;
 engine.update(FIXED_DT);
 const frontBaseRight = player.x + player.w / 2 +
-  CONFIG.carry.rockHeldForwardOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE - rock.w / 2;
+  .25 * TILE - rock.w / 2;
 const rightOffset = rock.x - frontBaseRight;
 player.facing = -1;
 engine.update(FIXED_DT);
 const frontBaseLeft = player.x + player.w / 2 -
-  CONFIG.carry.rockHeldForwardOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE - rock.w / 2;
+  .25 * TILE - rock.w / 2;
 const leftOffset = rock.x - frontBaseLeft;
 check('held offset mirrors automatically with facing', rightOffset === -11 && leftOffset === 11,
   `right=${rightOffset} left=${leftOffset}`);

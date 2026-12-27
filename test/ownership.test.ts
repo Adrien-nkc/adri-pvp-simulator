@@ -44,6 +44,7 @@ function arena() {
   function equip(body: Movable) {
     Object.assign(body, { x: p.x, y: p.y, onGround: true });
     press('KeyS', 'KeyJ');
+    if (!('hp' in body)) tick(5); // Item attachment occurs on frame six.
     assert.equal(p.held?.id, body.id);
     tick();
   }
@@ -295,7 +296,8 @@ test('loose bomb-attributed rock can hit its owner', () => {
 function transfer(reverse: boolean) {
   const { game, p, other, enemy, rock, tick } = arena();
   Object.assign(enemy, { x: 20 * TILE, alive: false, hp: 0, ownerId: p.id });
-  Object.assign(rock, { alive: true, x: enemy.x - 0.6 * TILE, vx: (0.25 + 0.04) * unit,
+  // The .32-wide rock formerly ended .03 tiles short. Ensure .02 overlap.
+  Object.assign(rock, { alive: true, x: enemy.x - rock.w - .23 * TILE, vx: (0.25 + 0.04) * unit,
     onGround: true, ownerId: other.id });
   p.x = other.x = enemy.x + 0.4 * TILE;
   if (reverse) {

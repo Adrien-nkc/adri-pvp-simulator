@@ -105,7 +105,9 @@ function run(eng: Engine, seconds: number, onFrame?: (frame: number) => void) {
   grabbed = false;
   run(eng, 2.0, () => { if (p.onRope != null) grabbed = true; });
   check('falling through rope does not grab', !grabbed && p.onRope == null, `onRope=${p.onRope} y=${p.y.toFixed(0)}`);
-  check('player landed on ground', p.onGround === true, `y=${p.y.toFixed(0)}`);
+  // Allow the fall-damage bounce to finish before checking the final landing.
+  run(eng, 1, () => { if (p.onRope != null) grabbed = true; });
+  check('player landed on ground', p.onGround === true && !grabbed, `y=${p.y.toFixed(0)}`);
 }
 
 // --- Test 2: holding W while overlapping grabs and climbs up ---
@@ -178,7 +180,8 @@ function climbTest(period = 0, hold = 0) {
   // The old six-frame rhythm assumed rising regrabs. Pin its full travel
   // and keep the speed benchmark for jumps timed to the falling window.
   const rapid = climbTest(6, 3);
-  check('six-frame taps climb the predicted distance', Math.abs(rapid / TILE - 6.43804726) < 1e-6, String(rapid));
+  // The updated jump profile uses .18030 per frame (formerly .18031).
+  check('six-frame taps climb the predicted distance', Math.abs(rapid / TILE - 6.437497088) < 1e-6, String(rapid));
   const wSpace = climbTest(17, 12);
   console.log(`  climb W-only=${wOnly.toFixed(1)}px  W+Space=${wSpace.toFixed(1)}px`);
   check('W+Space climbs noticeably faster', wSpace > wOnly * 1.15,

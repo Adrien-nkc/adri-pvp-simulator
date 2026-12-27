@@ -158,6 +158,7 @@ export interface PropState extends MovementAttribution {
   fuseT?: number; // remaining lit-bomb fuse time in seconds
   rotation?: number; // visual bomb rotation in canvas radians
   crateContents?: CrateLootKind; // rolled once when the crate spawns
+  crateHp?: number; // hp is the actor discriminator. Zero marks the final visible frame.
 }
 
 export interface CratePickup {
@@ -181,6 +182,14 @@ export interface PendingCrateSpawn {
   cx: number;
   cy: number;
   delayFrames: number;
+}
+
+export interface PickupPopup {
+  kind: CrateLootKind;
+  x: number; // center X (px)
+  y: number; // center Y (px)
+  life: number;
+  maxLife: number;
 }
 
 export type Movable = PlayerState | EnemyState | PropState;

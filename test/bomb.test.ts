@@ -162,6 +162,7 @@ placed.eng.setKey('KeyS', true);
 placed.eng.setKey('KeyJ', true);
 placed.eng.update(FIXED_DT);
 placed.eng.setKey('KeyJ', false);
+for (let frame = 2; frame <= 6; frame++) placed.eng.update(FIXED_DT);
 placed.eng.setKey('KeyS', false);
 check('lit bomb can be picked up without resetting fuse', placed.player.held === placed.bomb &&
   (placed.bomb.fuseT ?? Infinity) < fuseBeforePickup,
@@ -176,11 +177,14 @@ for (let frame = 0; frame < 4; frame++) placed.eng.update(FIXED_DT);
 check('lit thrown bomb fuse continues to count down', (placed.bomb.fuseT ?? Infinity) < fuseBeforeThrow);
 
 const dropped = placedBomb();
-dropped.player.x += 0.2 * TILE;
+for (let frame = 0; frame < 12; frame++) dropped.eng.update(FIXED_DT);
+dropped.player.x = dropped.bomb.x + (dropped.bomb.w - dropped.player.w) / 2;
 dropped.eng.setKey('KeyS', true);
 dropped.eng.setKey('KeyJ', true);
 dropped.eng.update(FIXED_DT);
 dropped.eng.setKey('KeyJ', false);
+for (let frame = 2; frame <= 6; frame++) dropped.eng.update(FIXED_DT);
+check('drop fixture holds the lit bomb', dropped.player.held === dropped.bomb);
 const beforeDrop = dropped.bomb.fuseT ?? 0;
 dropped.eng.update(FIXED_DT);
 dropped.eng.setKey('KeyJ', true);
@@ -220,11 +224,13 @@ check('bomb hit does not hurt the thrower on release', hit.eng.players[0].hp ===
 void hitBomb;
 
 const expiring = placedBomb();
-expiring.player.x += 0.2 * TILE;
+for (let frame = 0; frame < 12; frame++) expiring.eng.update(FIXED_DT);
+expiring.player.x = expiring.bomb.x + (expiring.bomb.w - expiring.player.w) / 2;
 expiring.eng.setKey('KeyS', true);
 expiring.eng.setKey('KeyJ', true);
 expiring.eng.update(FIXED_DT);
 expiring.eng.setKey('KeyJ', false);
+for (let frame = 2; frame <= 6; frame++) expiring.eng.update(FIXED_DT);
 expiring.eng.setKey('KeyS', false);
 check('bomb can be held as its fuse approaches expiry', expiring.player.held === expiring.bomb);
 expiring.eng.enemies[0].x = expiring.bomb.x;
@@ -236,7 +242,7 @@ const targetHpsBeforeExpiry = [
   ...expiring.eng.players.slice(1).map(player => player.hp),
   ...expiring.eng.enemies.map(enemy => enemy.hp),
 ];
-for (let frame = 0; frame < 148; frame++) expiring.eng.update(FIXED_DT);
+for (let age = 18; age < 149; age++) expiring.eng.update(FIXED_DT);
 check('bomb is still lit on update 149', expiring.bomb.alive && (expiring.bomb.fuseT ?? 0) > 0,
   `alive=${expiring.bomb.alive} fuse=${expiring.bomb.fuseT}`);
 expiring.eng.update(FIXED_DT);

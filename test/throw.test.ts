@@ -67,7 +67,7 @@ console.log('Rock throw distances');
   eng.setKey('KeyS', true); eng.update(FIXED_DT);
   eng.setKey('KeyJ', true); eng.update(FIXED_DT); eng.setKey('KeyJ', false);
   eng.setKey('KeyS', false);
-  eng.update(FIXED_DT);
+  for (let frame = 2; frame <= 6; frame++) eng.update(FIXED_DT);
   check('idle forward rock regression uses S+J pickup', player.held === rock);
   eng.update(FIXED_DT);
   for (let frame = 0; frame < 30; frame++) eng.update(FIXED_DT);
@@ -120,10 +120,11 @@ check('stand W+J height about 3 tiles', Math.abs(upStand.maxHeight - 3) <= 1,
 // The old 15/24/17/35/35 distance estimates used gesture tables.
 // Solve h + n*vy - .005*n*(n+1) <= 0 for each flight, then sum
 // n*vx per arc and the .04 slide series. These are model predictions.
-// The jump fixture releases at height 1.061235 with +0.12031 inherited.
+// The measured rock anchor leaves .14 below the hitbox. Six jump steps
+// add .8718, replacing the old 1.061235 sprite-based launch height.
 distanceCase('jump J', { jump: true }, 19.25); // 52 + 27 + 13 flight steps
 const jumpUp = distanceCase('jump W+J', { jump: true, up: true }, 26.96); // 74 + 37 + 18
-check('jump W+J height with 0.36031 release (was ~9 tiles)', Math.abs(jumpUp.maxHeight - 7.372395) < 0.001,
+check('jump W+J height with 0.3603 release', Math.abs(jumpUp.maxHeight - 7.3226) < 0.001,
   `height=${jumpUp.maxHeight.toFixed(2)}`);
 distanceCase('run J', { run: true }, 14.635);
 distanceCase('run + jump J', { run: true, jump: true }, 33.325);
@@ -352,11 +353,18 @@ function thrownPropFlightCase(kind: 'rock' | 'crate', facing: 1 | -1, besideWall
   }
   eng.update(FIXED_DT);
   const startX = prop.x + prop.w / 2;
-  // Crates only throw while a direction is held; plain J puts them down.
+  // This fixture tests rebounds. Flat crate throws land below the cutoff
+  // (covered by item-actions), so give the crate a one-tile drop.
   const dirKey = kind === 'crate' ? (facing > 0 ? 'KeyD' : 'KeyA') : null;
   if (dirKey) eng.setKey(dirKey, true);
   eng.setKey('KeyJ', true); eng.update(FIXED_DT); eng.setKey('KeyJ', false);
   if (dirKey) eng.setKey(dirKey, false);
+  if (kind === 'crate') {
+    eng.update(FIXED_DT);
+    eng.update(FIXED_DT);
+    prop.y -= TILE;
+    if (besideWall) eng.level.solid[startTileX + facing * 2 + (CONFIG.groundTopRow - 2) * eng.level.w] = 1;
+  }
   const releaseY = prop.y;
   let wallBounced = false;
   let previousVx = prop.vx;

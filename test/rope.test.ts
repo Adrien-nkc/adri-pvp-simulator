@@ -564,7 +564,12 @@ test('flight uses original facing, respects actual width and invincibility until
     const { game, p, dummy, tick, press } = arena();
     place(dummy, 20.5 + (scenario === 'near miss' ? .38 : .35), floor - 2);
     dummy.vx = -.01 * unit;
-    if (scenario === 'near miss') dummy.vx = 0;
+    if (scenario === 'near miss') {
+      // Express exact edge contact directly. Reconstructing the left edge
+      // from .38 - .28 rounded into the shot after the player width update.
+      dummy.x = (20.5 + CONFIG.rope.shotWidth / 2) * TILE;
+      dummy.vx = 0;
+    }
     if (scenario === 'immune') dummy.impactInvincibilityFrames = 6;
     press('KeyL');
     p.facing = -1;

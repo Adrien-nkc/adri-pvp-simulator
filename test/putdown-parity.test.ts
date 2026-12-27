@@ -59,9 +59,21 @@ function setupDrop(kind: 'rock' | 'dummy' | 'stunned caveman' | 'corpse', facing
   eng.setKey('KeyS', true);
   eng.update(FIXED_DT); // establish crouch before the put-down
   eng.setKey('KeyJ', true);
-  eng.update(FIXED_DT); // release update: update 0, no toss movement
+  eng.update(FIXED_DT);
   eng.setKey('KeyJ', false);
-  return { eng, player, item };
+  if (kind !== 'rock') return { eng, player, item, release: { ...item } };
+  // Unlike bodies, the rock now moves on its release tick. Capture the actual
+  // pre-integration state for the same launch and trajectory comparisons.
+  for (let frame = 2; frame <= 5; frame++) eng.update(FIXED_DT);
+  const step = eng['stepProp'].bind(eng);
+  let release = { ...rock };
+  eng['stepProp'] = (prop, dt, expired) => {
+    if (prop === rock) release = { ...prop };
+    step(prop, dt, expired);
+  };
+  eng.update(FIXED_DT);
+  eng['stepProp'] = step;
+  return { eng, player, item, release };
 }
 
 function samePath(a: Array<{ x: number; y: number }>, b: Array<{ x: number; y: number }>, name: string) {
@@ -82,22 +94,22 @@ for (const facing of [1, -1] as const) {
     { label: 'beside wall', offLedge: false, besideWall: true },
   ]) {
     const baseline = setupDrop('rock', facing, setup.offLedge, setup.besideWall);
-    const releaseCenterX = baseline.item.x + baseline.item.w / 2;
-    const releaseBottomY = baseline.item.y;
+    const releaseCenterX = baseline.release.x + baseline.release.w / 2;
+    const releaseBottomY = baseline.release.y;
     const traces = new Map<string, Array<{ x: number; y: number }>>();
     const wallHitFrames = new Map<string, number>();
     for (const kind of ['rock', 'dummy', 'stunned caveman', 'corpse'] as const) {
       const scenario = kind === 'rock' ? baseline : setupDrop(kind, facing, setup.offLedge, setup.besideWall);
       const trace: Array<{ x: number; y: number }> = [];
-      const launchVx = scenario.item.vx;
-      const launchVy = scenario.item.vy;
+      const launchVx = scenario.release.vx;
+      const launchVy = scenario.release.vy;
       check(`${setup.label} ${kind} release vx matches`,
         Math.abs(launchVx - facing * CONFIG.putDownRock.releaseVxTilesPerUpdate * TILE / FIXED_DT) < 0.001);
       check(`${setup.label} ${kind} release vy matches`,
         Math.abs(launchVy + CONFIG.putDownRock.releaseVyUpTilesPerUpdate * TILE / FIXED_DT) < 0.001);
       check(`${setup.label} ${kind} release center matches rock`,
-        Math.abs(scenario.item.x + scenario.item.w / 2 - releaseCenterX) < 0.001);
-      check(`${setup.label} ${kind} release bottom matches rock`, Math.abs(scenario.item.y - releaseBottomY) < 0.001);
+        Math.abs(scenario.release.x + scenario.release.w / 2 - releaseCenterX) < 0.001);
+      check(`${setup.label} ${kind} release bottom matches rock`, Math.abs(scenario.release.y - releaseBottomY) < 0.001);
       let hitWallWhileAirborne = false;
       let wallHitFrame = Number.POSITIVE_INFINITY;
       // Phase 3 supersedes equal travel AFTER a floor hit. Check each
@@ -105,8 +117,9 @@ for (const facing of [1, -1] as const) {
       // Leave the release and free-flight parity assertions intact.
       let reachedFloor = false;
       for (let frame = 0; frame < 90; frame++) {
-        const { x, y: previousY, vx: previousVx, vy: previousVy } = scenario.item;
-        scenario.eng.update(FIXED_DT);
+        const alreadyMoved = frame === 0 && kind === 'rock';
+        const { x, y: previousY, vx: previousVx, vy: previousVy } = alreadyMoved ? scenario.release : scenario.item;
+        if (!alreadyMoved) scenario.eng.update(FIXED_DT);
         const item = scenario.item;
         trace.push({ x: item.x + item.w / 2, y: item.y });
         reachedFloor ||= item.y === FLOOR_Y;

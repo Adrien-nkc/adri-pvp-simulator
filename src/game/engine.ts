@@ -18,6 +18,7 @@ import {
   type CrateLootKind,
   type CratePickup,
   type PendingCrateSpawn,
+  type PickupPopup,
   type BloodParticle,
   type Rect,
   type SoundEvent,
@@ -289,6 +290,7 @@ function makeProp(id: number, kind: PropKind, x: number, y: number): PropState {
     onGround: false,
     alive: true,
     rotation: kind === 'bomb' ? 0 : undefined,
+    crateHp: kind === 'crate' ? CONFIG.crate.hp : undefined,
   };
 }
 
@@ -307,6 +309,7 @@ export class Engine {
   readonly props: PropState[];
   readonly cratePickups: CratePickup[] = [];
   readonly pendingCrateSpawns: PendingCrateSpawn[] = [];
+  readonly pickupPopups: PickupPopup[] = [];
   readonly ropeProjectiles: RopeProjectile[] = [];
   readonly ropes: RopeState[] = [];
   readonly blood: BloodParticle[] = [];
@@ -327,6 +330,11 @@ export class Engine {
   // PHYSICS_TEST_LOG.md:40-42 shows friction on the step AFTER floor contact.
   private readonly bounceFriction = new WeakSet<Projectile>();
   private readonly tossedPutdowns = new WeakSet<object>();
+  private readonly itemActions = new Map<PlayerState, {
+    kind: 'pickup' | 'putDown' | 'throw';
+    item: PropState;
+    remaining: number;
+  }>();
   private readonly justReleasedPutdowns = new WeakSet<object>();
   private readonly justCreatedBombs = new WeakSet<PropState>();
   private readonly thrownEntities = new WeakMap<object, ThrownState>();
@@ -486,6 +494,29 @@ export class Engine {
         0;
       ctx.fillStyle = '#ffe066';
       ctx.fillRect(prop.x + prop.w / 2 - 2, prop.y - prop.h / 2 + offY * TILE - 2, 4, 4);
+      if (prop.kind === 'bomb') {
+        const r = CONFIG.bomb.blastRadiusTiles * TILE;
+        const cx = prop.x + prop.w / 2;
+        const cy = prop.y - prop.h / 2;
+        ctx.strokeStyle = '#ff5252';
+        // At 64 px/tile the radii differ by less than half a pixel.
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        // Terrain-destruction circle from destroyBlastTerrain.
+        const tr = CONFIG.bomb.terrainRadiusTiles * TILE;
+        ctx.strokeStyle = '#ffab40';
+        ctx.beginPath();
+        ctx.arc(cx, cy, tr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    for (const item of this.cratePickups) {
+      if (!item.alive) continue;
+      ctx.strokeStyle = item.kind === 'bombBox' ? '#4cff4c' : '#4ce6e6';
+      ctx.strokeRect(item.x, item.y - item.h, item.w, item.h);
     }
     ctx.lineWidth = 2;
     ctx.strokeStyle = '#ff708a';
@@ -695,10 +726,10 @@ export class Engine {
     this.soundQueue.push(ev);
   }
 
-  private rollCrateLoot(): CrateLootKind {
+  private rollCrateLoot(rng: () => number = Math.random): CrateLootKind {
     const table = CONFIG.crate.loot;
     const total = table.reduce((sum, entry) => sum + entry.weight, 0);
-    let r = this.rand() * total;
+    let r = rng() * total;
     for (const entry of table) {
       r -= entry.weight;
       if (r <= 0) return entry.kind;
@@ -714,9 +745,11 @@ export class Engine {
     vyTilesPerFrame: number,
     collectDelayFrames = 0,
   ) {
-    const size = CONFIG.crate.pickupSizeTiles * TILE;
-    const x = cx - size / 2;
-    const y = cy + size / 2;
+    const entry = CONFIG.crate.loot.find(l => l.kind === kind) ?? CONFIG.crate.loot[0];
+    const w = entry.wTiles * TILE;
+    const h = entry.hTiles * TILE;
+    const x = cx - w / 2;
+    const y = cy + h / 2;
     this.cratePickups.push({
       id: this.nextId++,
       kind,
@@ -724,7 +757,7 @@ export class Engine {
       prevX: x, prevY: y,
       vx: velocityPx(vxTilesPerFrame),
       vy: -velocityPx(vyTilesPerFrame), // +y up in spec -> -vy in engine
-      w: size, h: size,
+      w, h,
       onGround: false,
       alive: true,
       collectDelayFrames,
@@ -738,7 +771,7 @@ export class Engine {
       if (s.delayFrames <= 0) {
         const cfg = CONFIG.crate.openWhip;
         const steps = Math.round((cfg.vxMax - cfg.vxMin) / cfg.vxStep);
-        const stepIdx = Math.floor(this.rand() * (steps + 1));
+        const stepIdx = Math.floor(Math.random() * (steps + 1));
         const vx = Number((cfg.vxMin + stepIdx * cfg.vxStep).toFixed(2));
         this.spawnCratePickup(s.kind, s.cx, s.cy, vx, cfg.vy);
         this.pendingCrateSpawns.splice(i, 1);
@@ -768,10 +801,26 @@ export class Engine {
           p.bombCount += entry.bombs;
           p.ropeCount += entry.ropes;
         }
+        const pop = CONFIG.crate.pickupPopup;
+        this.pickupPopups.push({
+          kind: item.kind,
+          x: p.x + p.w / 2,
+          y: p.y - p.h - pop.startAboveHeadTiles * TILE,
+          life: pop.durationSec,
+          maxLife: pop.durationSec,
+        });
         item.alive = false;
         this.emitSound(item.kind === 'ropePile' ? 'pickupRock' : 'pickupBomb');
         break;
       }
+    }
+
+    const risePx = CONFIG.crate.pickupPopup.riseTilesPerSec * TILE;
+    for (let i = this.pickupPopups.length - 1; i >= 0; i--) {
+      const pop = this.pickupPopups[i];
+      pop.life -= dt;
+      pop.y -= risePx * dt;
+      if (pop.life <= 0) this.pickupPopups.splice(i, 1);
     }
   }
 
@@ -800,7 +849,6 @@ export class Engine {
     const delayFrames = Math.max(0, CONFIG.crate.openWhip.delayFrames - elapsedFrames);
     const cx = crate.x + crate.w / 2;
     const cy = crate.y - crate.h / 2;
-    crate.alive = false;
     this.emitSound('crateBreak');
     if (delayFrames <= 0) {
       const cfg = CONFIG.crate.openWhip;
@@ -874,7 +922,11 @@ export class Engine {
       actor.prevY = actor.y;
       if (actor.impactInvincibilityFrames > 0) actor.impactInvincibilityFrames--;
     }
-    for (const prop of this.props) { prop.prevX = prop.x; prop.prevY = prop.y; }
+    for (const prop of this.props) {
+      if (prop.crateHp === 0) prop.alive = false;
+      prop.prevX = prop.x;
+      prop.prevY = prop.y;
+    }
     for (const b of this.blood) { b.prevX = b.x; b.prevY = b.y; }
     this.prevCamX = this.camX;
     this.prevCamY = this.camY;
@@ -1176,6 +1228,9 @@ export class Engine {
   }
 
   private stepPlayer(p: PlayerState, dt: number) {
+    if (!p.alive || p.stunT > 0 || this.isHeld(p) || p.blastMotion || p.hanging || p.onRope != null) {
+      this.itemActions.delete(p);
+    }
     p.movingAgainstWall = false;
     if (p.onRope != null && (!p.alive || p.stunT > 0 || this.isHeld(p))) this.knockOffRope(p);
     if (this.isHeld(p)) return;
@@ -1216,7 +1271,7 @@ export class Engine {
     if (!p.jumping) p.floorJumpFrames = 0;
     else if (p.floorJumpFrames > 0) p.floorJumpFrames--;
     const floorJump = p.onGround && pressed.has('Space');
-    if (p.onRope == null && !floorJump && !p.ropeJumping && !p.floorJumpFrames &&
+    if (p.onRope == null && !this.itemActions.has(p) && !floorJump && !p.ropeJumping && !p.floorJumpFrames &&
         p.flingT <= 0 && p.whipT <= 0 && keys.has('KeyW')) {
       this.grabRope(p);
       // Climb acceleration starts on the next tick.
@@ -1260,7 +1315,8 @@ export class Engine {
       dir = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
 
       // Crouch: S on ground crouches immediately; releasing S stands if room.
-      if (p.onGround && keys.has('KeyS')) {
+      const action = this.itemActions.get(p);
+      if (p.onGround && (keys.has('KeyS') || action?.kind === 'putDown')) {
         p.crouching = true;
         p.h = CROUCH_H;
       } else if (p.crouching && this.canStand(p)) {
@@ -1278,7 +1334,17 @@ export class Engine {
       if (p.held) this.positionHeld(p, p.held);
 
       // S + J on ground carries or puts down (including while running); W + J opens a held crate; J alone throws.
-      if (p.whipT <= 0 && pressed.has('KeyJ')) {
+      if (action) {
+        if (--action.remaining <= 0) {
+          this.itemActions.delete(p);
+          if (action.kind === 'pickup') {
+            if (!p.held && p.onGround) this.pickUp(p, action.item);
+          } else if (p.held === action.item && action.item.alive) {
+            if (action.kind === 'throw') this.throwHeld(p, false, true);
+            else this.putDown(p);
+          }
+        }
+      } else if (p.whipT <= 0 && pressed.has('KeyJ')) {
         const heldCrate = p.held && 'kind' in p.held && p.held.kind === 'crate' ? p.held : null;
         if (heldCrate && keys.has('KeyW')) {
           this.openHeldCrate(p, heldCrate);
@@ -1289,6 +1355,8 @@ export class Engine {
           if (keys.has('KeyS')) this.tryCarry(p);
           else if (p.held) this.throwHeld(p);
           else this.tryCarry(p);
+        } else if (heldCrate && p.onGround) {
+          this.itemActions.set(p, { kind: 'throw', item: heldCrate, remaining: CARRY.crateThrowFrame - 1 });
         } else if (p.held) {
           this.throwHeld(p);
         } else if (!p.crouching && p.whipCd <= 0) {
@@ -1296,6 +1364,12 @@ export class Engine {
         }
       }
 
+      // Include the attachment tick even though the action has just completed.
+      if ((action ?? this.itemActions.get(p))?.kind === 'pickup') {
+        dir = 0;
+        jumpPressed = false;
+        p.jumpBufferFrames = 0;
+      }
       this.updateLook(p, dt);
     } else {
       p.lookUp = false;
@@ -1581,8 +1655,10 @@ export class Engine {
       let decel = body.onGround ? GROUND_FRICTION_PX : AIR_DRAG_PX;
       if (body.kind === 'pot' || body.kind === 'crate') {
         this.resolveProjectileContacts(body, body.vx, body.vy);
-        const loose = CONFIG.objectPhysics[body.kind].loose;
-        decel = (body.onGround ? loose.groundFrictionTilesPerSec2 : loose.airDragTilesPerSec2) * TILE;
+        if (body.kind === 'pot') {
+          const pot = CONFIG.objectPhysics.pot;
+          decel = body.onGround ? velocityPx(pot.friction) / FIXED_DT : pot.loose.airDragTilesPerSec2 * TILE;
+        }
       }
       this.queueBodyHit(body);
       if (!hitWall) body.vx = approachZero(body.vx, decel * dt);
@@ -2078,7 +2154,8 @@ export class Engine {
     if ('hp' in target) target.blastMotion = undefined;
     const dx = target.x + target.w / 2 - (attacker.x + attacker.w / 2);
     const dir = dx === 0 ? attacker.facing : dx < 0 ? -1 : 1;
-    const speed = velocityPx(WHIP.impulseTilesPerFrame * projectileProfile(target).weight);
+    const speed = velocityPx(target.kind === 'crate' ? CONFIG.crate.whipImpulse :
+      WHIP.impulseTilesPerFrame * projectileProfile(target).weight);
     target.vx = dir * speed;
     target.vy = -speed;
     target.onGround = false;
@@ -2151,14 +2228,16 @@ export class Engine {
 
     // Props: break pots/crates, push loose rocks (never spray blood).
     for (const prop of this.props) {
-      if (!prop.alive || attacker.whipHits.has(prop.id) || this.isHeld(prop)) continue;
+      if (!prop.alive || prop.crateHp === 0 || attacker.whipHits.has(prop.id) || this.isHeld(prop)) continue;
       if (!overlaps(box, { x: prop.x, y: prop.y - prop.h, w: prop.w, h: prop.h })) continue;
       attacker.whipHits.add(prop.id);
       if (prop.kind === 'pot') {
         prop.alive = false;
         this.emitSound('potBreak');
       } else if (prop.kind === 'crate') {
-        this.openWhippedCrate(prop, attacker);
+        this.applyWhipImpulse(prop, attacker);
+        prop.crateHp = (prop.crateHp ?? CONFIG.crate.hp) - 1;
+        if (!prop.crateHp) this.openWhippedCrate(prop, attacker);
       } else {
         this.applyWhipImpulse(prop, attacker);
         if (prop.kind === 'bomb' && !this.thrownEntities.has(prop)) {
@@ -2183,20 +2262,22 @@ export class Engine {
   }
 
   private tryCarry(p: PlayerState) {
-    if (p.held) {
+    if (p.held?.kind === 'rock' || p.held?.kind === 'crate') {
+      this.itemActions.set(p, { kind: 'putDown', item: p.held, remaining: CARRY.putDownFrame - 1 });
+    } else if (p.held) {
       this.putDown(p);
     } else {
       this.pickUp(p);
     }
   }
 
-  private pickUp(p: PlayerState) {
+  private pickUp(p: PlayerState, pending?: PropState) {
     const prect = { x: p.x, y: p.y - p.h, w: p.w, h: p.h };
     const pcx = p.x + p.w / 2;
     const pcy = p.y - p.h / 2;
     const candidates: Array<PropState | EnemyState | PlayerState> = [];
     const consider = (e: PropState | EnemyState | PlayerState, eligible: boolean) => {
-      if (!eligible || this.isHeld(e) || e === p) return;
+      if (!eligible || (pending && pending !== e) || this.isHeld(e) || e === p) return;
       if (overlaps(prect, { x: e.x, y: e.y - e.h, w: e.w, h: e.h })) candidates.push(e);
     };
     // Props: pot, crate, rock. Corpses and stunned cavemen can be carried;
@@ -2216,6 +2297,10 @@ export class Engine {
       }
     }
     if (!best) return;
+    if (!pending && !('hp' in best)) {
+      this.itemActions.set(p, { kind: 'pickup', item: best, remaining: CARRY.pickupFrame - 1 });
+      return;
+    }
     if ('hp' in best) best.blastMotion = undefined;
     if (best.kind !== 'bomb') {
       this.thrownEntities.delete(best);
@@ -2253,8 +2338,8 @@ export class Engine {
     return false;
   }
 
-  // Release precedes this tick's jump and player movement. The projectile
-  // takes its first gravity step on the next update, before displacement.
+  // Sample momentum before this tick's jump and player movement. Timed crate
+  // releases include their first gravity step. Other throws step next tick.
   private launch(p: PlayerState, item: Projectile, fromHang: boolean) {
     const { keys } = this.inputFor(p.id);
     this.emitSound('throw');
@@ -2296,7 +2381,7 @@ export class Engine {
     }
   }
 
-  private throwHeld(p: PlayerState, fromHang = false) {
+  private throwHeld(p: PlayerState, fromHang = false, moveOnRelease = false) {
     const held = p.held;
     if (!held) return;
     const isBody = 'hp' in held;
@@ -2319,7 +2404,7 @@ export class Engine {
     this.startDebugFlightTrace(held);
     // Players run in ID order before props and enemies. A held player
     // already visited this tick must be free to move on the next tick.
-    if (!('human' in held) || held.id > p.id) this.justReleasedPutdowns.add(held);
+    if (!moveOnRelease && (!('human' in held) || held.id > p.id)) this.justReleasedPutdowns.add(held);
     p.held = null;
   }
 
@@ -2420,10 +2505,11 @@ export class Engine {
     this.destroyBlastTerrain(cx / TILE, cy / TILE);
 
     const r = CONFIG.bomb.blastRadiusTiles * TILE;
-    const blast = { x: cx - r, y: cy - r, w: r * 2, h: r * 2 };
     const knock = (e: Projectile) => {
-      const box = { x: e.x, y: e.y - e.h, w: e.w, h: e.h };
-      if (!overlaps(blast, box)) return;
+      // x and y already describe the offset physical box's left and bottom edges.
+      const gapX = cx - Math.max(e.x, Math.min(cx, e.x + e.w));
+      const gapY = cy - Math.max(e.y - e.h, Math.min(cy, e.y));
+      if (gapX * gapX + gapY * gapY > r * r) return;
       // The engine stores feet. Use the same logical origins on the floor
       // and in flight, without shifting hitboxes or flattening common-floor dy.
       const centers = CONFIG.bomb.blastImpulse.centerAboveFeetTiles;
@@ -2478,13 +2564,13 @@ export class Engine {
   private putDown(p: PlayerState, noSideThrow = false) {
     const e = p.held;
     if (!e) return;
-    const isTossedPutdown =
-      ('kind' in e && (e.kind === 'rock' || e.kind === 'dummy')) ||
-      'charging' in e;
+    const isTossedPutdown = e.kind === 'rock' || e.kind === 'crate' ||
+      e.kind === 'dummy' || 'charging' in e;
     const centered = p.x + p.w / 2 - e.w / 2;
     const front = p.facing > 0 ? p.x + p.w + CARRY_GAP_PX : p.x - CARRY_GAP_PX - e.w;
     const behind = p.facing > 0 ? p.x - CARRY_GAP_PX - e.w : p.x + p.w + CARRY_GAP_PX;
-    const tossReleaseX = p.x + p.w / 2 + p.facing * CONFIG.putDownRock.releaseForwardTiles * TILE - e.w / 2;
+    const forward = e.kind === 'crate' ? CONFIG.itemMetrics.crate.holdX : CONFIG.putDownRock.releaseForwardTiles;
+    const tossReleaseX = p.x + p.w / 2 + p.facing * forward * TILE - e.w / 2;
     const defaultSpots = isTossedPutdown
       ? [
           { x: tossReleaseX, y: p.y },
@@ -2513,7 +2599,8 @@ export class Engine {
       this.assignOwner(e, p.id, 'put-down');
       if (isTossedPutdown) {
         this.tossedPutdowns.add(e);
-        this.justReleasedPutdowns.add(e);
+        // Measured item release includes the first gravity and movement step.
+        if ('hp' in e) this.justReleasedPutdowns.add(e);
       } else if (noSideThrow) {
         this.justReleasedPutdowns.add(e);
       }
@@ -2555,6 +2642,11 @@ export class Engine {
     }
     // Bodies and props share the same pose-aware anchor and optional tuning offsets.
     this.positionHeld(p, held);
+    if (!('hp' in held)) {
+      // Interpolate carrier movement only. Turn and posture changes are immediate.
+      held.prevX = held.x + (p.prevX - p.x);
+      held.prevY = held.y + (p.prevY - p.y);
+    }
   }
 
   private adjustHeldPositionForWall(p: PlayerState, held: { x: number; y: number; w: number; h: number }) {

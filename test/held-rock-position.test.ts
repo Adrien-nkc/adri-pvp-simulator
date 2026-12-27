@@ -25,8 +25,10 @@ for (const facing of [1, -1] as const) {
   player.held = rock;
 
   const checkAnchor = (state: string) => {
-    const expectedX = player.x + player.w / 2 + facing * CONFIG.carry.rockHeldForwardOfSpriteHeight * CONFIG.player.spriteBoxTiles * TILE - rock.w / 2 + facing * CONFIG.carry.heldItemToolDefaults.rock.xPx;
-    const expectedY = player.y - CONFIG.carry.rockHeldLiftTiles * TILE + CONFIG.carry.heldItemToolDefaults.rock.yPx;
+    // The measured standing origin replaces the old sprite-relative tool offsets.
+    const expectedX = player.x + player.w / 2 + facing * .25 * TILE - rock.w / 2;
+    const holdY = player.crouching ? CONFIG.itemMetrics.rock.holdYCrouch : -.25;
+    const expectedY = player.y - (.55 + holdY - .02) * TILE + rock.h / 2;
     check(`${state}, facing ${facing}: rock stays at hand anchor`,
       Math.abs(rock.x - expectedX) < 0.001 && Math.abs(rock.y - expectedY) < 0.001,
       `rock=(${rock.x.toFixed(1)},${rock.y.toFixed(1)}) expected=(${expectedX.toFixed(1)},${expectedY.toFixed(1)})`);

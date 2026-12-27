@@ -38,8 +38,7 @@ const projectileMotion = {
   wallElasticity: 0.25, floorElasticity: 0.5, ceilingElasticity: 0.5,
 };
 
-// Loose items retain their previous deceleration, independent of whip tuning.
-const looseMotion = { groundFrictionTilesPerSec2: 20, airDragTilesPerSec2: 20 };
+const looseMotion = { airDragTilesPerSec2: 20 };
 const rockFriction = 0.04; // PHYSICS_TEST_LOG.md:40-42
 const actorCenterAboveFeetTiles = 0.55; // standing origin, independent of the collision box
 
@@ -152,10 +151,11 @@ export const CONFIG = {
   // Spike Shoes, Boomerang, Web Gun, Camera, Pitcher's Mitt, Climbing Gloves, Spectacles,
   // Shotgun, Mattock, Teleporter, Crossbow, Freeze Ray, Cape, Powerpack, Jetpack, Plasma Cannon.
   crate: {
+    hp: 1, whipImpulse: 0.10,
     loot: [
-      { kind: 'bombBag' as const, weight: 34.06, cell: [0, 2] as const, bombs: 3, ropes: 0 },
-      { kind: 'ropePile' as const, weight: 34.06, cell: [0, 6] as const, bombs: 0, ropes: 3 },
-      { kind: 'bombBox' as const, weight: 2.04, cell: [1, 2] as const, bombs: 12, ropes: 0 },
+      { kind: 'bombBag' as const, weight: 34.06, cell: [0, 2] as const, bombs: 3, ropes: 0, wTiles: 0.40, hTiles: 0.56, spriteTiles: 1.0, bottomPadPx: 20 },
+      { kind: 'ropePile' as const, weight: 34.06, cell: [0, 6] as const, bombs: 0, ropes: 3, wTiles: 0.40, hTiles: 0.56, spriteTiles: 1.0, bottomPadPx: 28 },
+      { kind: 'bombBox' as const, weight: 2.04, cell: [1, 2] as const, bombs: 12, ropes: 0, wTiles: 0.78, hTiles: 0.78, spriteTiles: 1.25, bottomPadPx: 22 },
     ] as const,
     openHeld: {
       forwardTiles: 0.42,
@@ -170,8 +170,12 @@ export const CONFIG = {
       vxStep: 0.01,
       vy: 0.10, // tiles/frame up
     },
-    pickupSizeTiles: 0.6,
-    pickupSpriteTiles: 1.0,
+    pickupPopup: {
+      durationSec: 0.75,    // float + fade duration (estimate)
+      riseTilesPerSec: 1.4, // upward drift above player head (estimate)
+      startAboveHeadTiles: 0.45,
+      sizeTiles: 0.75,
+    },
   },
   stunBirdsRow: 13,
   stunBirdsFrames: 12,
@@ -345,6 +349,7 @@ export const CONFIG = {
   // Carry / pick up & put down (S + J while crouching).
   // Legacy anchors below are still used only for unlisted items (bomb, dummy).
   carry: {
+    pickupFrame: 6, putDownFrame: 6, crateThrowFrame: 3,
     bodyFwdTiles: 0.3,    // held body bottom-center in front of player centre
     bodyLiftTiles: 0.02,  // held body bottom just above the feet
     itemFwdTiles: 0.35,   // held item bottom-center at the hands, across the chest
@@ -402,7 +407,7 @@ export const CONFIG = {
     itemVisibleCenterPx: [63, 65] as const, // center of their shared opaque bounds in items.png
     rotationRadiusTiles: 0.625, // original visual rolling radius
     terrainRadiusTiles: 1.6,   // Explosion Terrain Lab v1.0, circle touching a tile's nearest edge or corner
-    blastRadiusTiles: 2,       // square half-extent for actor and object contact only
+    blastRadiusTiles: 1.607,   // Empirical entity boundary [1.60421, 1.61000), independent of terrain.
     blastDamage: 11,           // 10 explosive + 1 fire (spelunky.wiki 2:Bomb); power bomb variant would be 3 tiles / 20 damage
     blastStunFrames: 200,
     blastImpulse: {
@@ -473,10 +478,10 @@ export const CONFIG = {
     },
     dummy: { ...projectileMotion, weight: 1, friction: 0.015, elasticity: 1, impact: { ...standardImpact } },
     caveman: { ...projectileMotion, weight: 0.75, friction: 0.015, elasticity: 0.5, impact: { ...standardImpact } },
-    // Unmeasured crate and pot responses keep legacy axis coefficients
-    // and friction. Their elasticity multiplier defaults to neutral.
-    pot: { ...itemMotion, weight: 1, elasticity: 1, loose: { ...looseMotion }, breakOnImpact: true, impact: { ...standardImpact } },
-    crate: { ...itemMotion, weight: 0.75, elasticity: 1, loose: { ...looseMotion }, impact: { ...standardImpact } },
+    // Preserve pot breakage and existing air drag.
+    // Crate uses shared projectileMotion: w 0.75, f 0.04, e 1.0 (same as idol).
+    pot: { ...itemMotion, weight: 1, friction: 0.04, elasticity: 1, loose: { ...looseMotion }, breakOnImpact: true, impact: { ...standardImpact } },
+    crate: { ...projectileMotion, weight: 0.75, friction: 0.04, elasticity: 1, impact: { ...standardImpact } },
     corpse: { ...bodyMotion, impact: { ...standardImpact } },
   },
 

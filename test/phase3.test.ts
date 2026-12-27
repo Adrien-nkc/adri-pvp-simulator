@@ -99,6 +99,7 @@ for (const kind of ['dummy', 'rock', 'caveman'] as const) {
     const item = kind === 'rock' ? rock : kind === 'dummy' ? dummy : enemy;
     Object.assign(item, { alive: true, onGround: true, x: p.x, y: p.y });
     press('KeyS', 'KeyJ');
+    if (kind === 'rock') for (let frame = 2; frame <= 6; frame++) tick();
     assert.equal(p.held, item);
     game.setKey('KeyD', true);
     tick();
@@ -163,7 +164,10 @@ test('soft landing ends direct bomb hits even when there is no bounce', () => {
   assert.equal(dummy.stunT, 0);
 });
 
-test('crate keeps the legacy rebound while weight affects only the base launch', () => {
+// Updated expectation: previously tested legacy crate itemMotion (rebound 0.10, friction 0.005 -> 0.3125).
+// Per verified crate spec (w 0.75, f 0.04, e 1.0, shared projectileMotion), weighted rebound is 0.20 * 0.5 * 0.75 * 1 = 0.075
+// and one grounded friction step reduces vx from 0.3175 by 0.04 to 0.2775.
+test('crate uses shared projectileMotion with w=0.75, f=0.04, e=1.0', () => {
   const { game, p, tick, press } = arena();
   const crate = game.props.find(prop => prop.kind === 'crate')!;
   crate.alive = true;
@@ -173,10 +177,10 @@ test('crate keeps the legacy rebound while weight affects only the base launch',
   close(-crate.vy / unit, .20);
   Object.assign(crate, { x: 22 * TILE, y: floor - 2, vy: .19 * unit });
   tick();
-  close(-crate.vy / unit, .10);
+  close(-crate.vy / unit, .075);
   Object.assign(crate, { y: floor, vy: 0, onGround: true });
   tick();
-  close(crate.vx / unit, .3125);
+  close(crate.vx / unit, .2775);
 });
 
 test('same-frame jump does not boost release', () => {
