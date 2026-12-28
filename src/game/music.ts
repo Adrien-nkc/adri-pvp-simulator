@@ -1,5 +1,9 @@
 import { MUSIC_PLAYLIST } from './musicPlaylist';
 
+// TEST: only Madame-related tracks (Madame Tusk's shop + Palace of Pleasure).
+const PLAYLIST = MUSIC_PLAYLIST.filter(song =>
+  song.some(step => step.some(url => url.includes('Vendor_Tusk') || url.includes('Pleasure_Palace'))));
+
 // Plays the extracted OST like the S2 director: songs are shuffled and each
 // song is an ordered list of steps (sections played in sequence). A step with
 // several URLs is a mix-variant cluster — one variant is picked each time the
@@ -11,12 +15,17 @@ export class MusicPlayer {
   private songCursor = 0;
   private steps: string[][] = [];
   private stepIndex = 0;
-  muted = true;
+  muted = false;
 
   constructor() {
     this.audio.preload = 'auto';
     this.audio.volume = 0.6;
     this.audio.addEventListener('ended', () => this.advance());
+  }
+
+  // Browsers require a user gesture before audio; call on the first input.
+  ensureStarted() {
+    if (!this.muted && this.audio.paused) this.startSong();
   }
 
   toggle(): boolean {
@@ -29,14 +38,14 @@ export class MusicPlayer {
   private startSong() {
     if (this.songOrder.length === 0 || this.songCursor >= this.songOrder.length) {
       // Fisher-Yates shuffle of all songs.
-      this.songOrder = MUSIC_PLAYLIST.map((_, i) => i);
+      this.songOrder = PLAYLIST.map((_, i) => i);
       for (let i = this.songOrder.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [this.songOrder[i], this.songOrder[j]] = [this.songOrder[j], this.songOrder[i]];
       }
       this.songCursor = 0;
     }
-    this.steps = MUSIC_PLAYLIST[this.songOrder[this.songCursor++]];
+    this.steps = PLAYLIST[this.songOrder[this.songCursor++]];
     this.stepIndex = 0;
     this.playStep();
   }

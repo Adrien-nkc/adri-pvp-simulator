@@ -6,7 +6,7 @@ export const PLAYER_H = CONFIG.player.heightTiles * TILE;
 
 export type WhipPhase = 'none' | 'back' | 'forward';
 export type ActorKind = 'player' | 'dummy' | 'npc';
-export type PropKind = 'pot' | 'crate' | 'rock' | 'bomb';
+export type PropKind = 'pot' | 'crate' | 'rock' | 'bomb' | 'shotgun';
 export type CrateLootKind = 'bombBag' | 'ropePile' | 'bombBox';
 export type SoundEvent =
   | 'whip'
@@ -19,13 +19,19 @@ export type SoundEvent =
   | 'jump'
   | 'ledgeGrab'
   | 'bombExplode'
-  | 'throw'
   | 'damage'
   | 'pickupRock'
   | 'pickupPot'
   | 'pickupCrate'
   | 'pickupBomb'
   | 'pickupBody'
+  | 'pickupShotgun'
+  | 'shotgunFire'
+  | 'shotgunRicochet'
+  | 'shotgunSnap'
+  | 'pickupSting'
+  | 'dropItem'
+  | 'ropeGrab'
   | 'ropeThrow'
   | 'ropeAttach'
   | 'bodyHit';
@@ -88,6 +94,7 @@ export interface PlayerState extends ActorMotion {
   lookUp: boolean; // W-look anim active (standing still, not crouched)
   lookUpT: number; // seconds since look-up started (tilt once, then hold)
   hanging: boolean;
+  crawlOff: { dir: 1 | -1; frame: number; tx: number; ty: number; yTarget: number } | null;
   onRope: number | null;
   ropeCount: number;
   bombCount: number; // lit-bomb inventory; K spends one per spawned bomb
@@ -114,6 +121,10 @@ export interface PlayerState extends ActorMotion {
   airFrames: number; // airborne frames elapsed since leaving ground (0 while grounded)
   walkOff: boolean; // true while falling from walking off a ledge (enables hold + coyote)
   jumpBufferFrames: number; // remaining buffered frames for a held jump press
+  shotgunCd?: number; // remaining cooldown frames before next shotgun shot
+  recoilLockFrames?: number; // frames during which held movement cannot cancel recoil
+  recoilActive?: boolean; // grounded recoil slide using CONFIG.shotgun.recoilFriction
+  recoilSkipMove?: boolean; // press-frame skip on grounded standing recoil so slide totals 1.24 tiles
   held: PropState | EnemyState | PlayerState | null; // carried entity (null = empty hands)
 }
 
@@ -157,8 +168,51 @@ export interface PropState extends MovementAttribution {
   alive: boolean;
   fuseT?: number; // remaining lit-bomb fuse time in seconds
   rotation?: number; // visual bomb rotation in canvas radians
+  facing?: 1 | -1; // shotgun facing direction
   crateContents?: CrateLootKind; // rolled once when the crate spawns
   crateHp?: number; // hp is the actor discriminator. Zero marks the final visible frame.
+}
+
+export interface ShotgunPellet {
+  id: number;
+  shotId: number;
+  ownerId: number;
+  facing: 1 | -1;
+  x: number; // bottom-left of pellet hitbox (px)
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number; // px/sec
+  vy: number; // px/sec
+  w: number;
+  h: number;
+  ageFrames: number;
+  alive: boolean;
+}
+
+export interface PendingShotgunShot {
+  shotId: number;
+  ownerId: number;
+  facing: 1 | -1;
+  delayFrames: number;
+}
+
+export interface ShotgunFlash {
+  x: number; // center X (px)
+  y: number; // center Y (px)
+  facing: 1 | -1;
+  ageFrames: number;
+}
+
+export interface ShotgunSmoke {
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  ageFrames: number;
+  maxLifeFrames: number;
 }
 
 export interface CratePickup {
@@ -186,6 +240,9 @@ export interface PendingCrateSpawn {
 
 export interface PickupPopup {
   kind: CrateLootKind;
+  collector: PlayerState;
+  prevX: number;
+  prevY: number;
   x: number; // center X (px)
   y: number; // center Y (px)
   life: number;

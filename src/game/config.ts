@@ -13,7 +13,9 @@ const standardImpact = {
   corpseKnockbackXScale: 1,
   knockbackUpTilesPerFrame: 0.1,
 };
-export type ObjectImpact = typeof standardImpact & { enemyInvincibilityFrames?: number };
+export type ObjectImpact = typeof standardImpact & {
+  enemyInvincibilityFrames?: number;
+};
 
 // Thrown-object response. Friction is the loss of horizontal speed (tiles/frame)
 // per grounded frame. Restitution applies to the normal component only.
@@ -34,8 +36,12 @@ const itemMotion = {
 // Measured axis factors. Ceiling response beyond rocks and cavemen and
 // the following-step timing of floor friction beyond rocks and bombs are generalisations.
 const projectileMotion = {
-  ...itemMotion, weightedBounce: true, maxBounces: Infinity,
-  wallElasticity: 0.25, floorElasticity: 0.5, ceilingElasticity: 0.5,
+  ...itemMotion,
+  weightedBounce: true,
+  maxBounces: Infinity,
+  wallElasticity: 0.25,
+  floorElasticity: 0.5,
+  ceilingElasticity: 0.5,
 };
 
 const looseMotion = { airDragTilesPerSec2: 20 };
@@ -45,7 +51,8 @@ const actorCenterAboveFeetTiles = 0.55; // standing origin, independent of the c
 // Retain the game's small, capped hop and slide for thrown bodies (estimates).
 const bodyMotion = {
   ...itemMotion,
-  weight: 1, elasticity: 1, // provisional corpse only
+  weight: 1,
+  elasticity: 1, // provisional corpse only
   airDragTilesPerSec2: 3,
   friction: 0.01, // 36 tiles/sec²
   minBounceVyTilesPerSec: 7,
@@ -60,7 +67,11 @@ export const CONFIG = {
     clearOnOwnerlessLaunch: true,
   },
   impactDebug: {
-    eventLimit: 5, panelWidth: 922, lineHeight: 18, padding: 10, fontPx: 13,
+    eventLimit: 5,
+    panelWidth: 922,
+    lineHeight: 18,
+    padding: 10,
+    fontPx: 13,
   },
 
   // Camera: visible area exactly 20 x 11.25 tiles (16:9), scaled to window,
@@ -83,95 +94,208 @@ export const CONFIG = {
   // Edge trim cells are centered on the 128px cell midpoint (64px) and drawn
   // straddling the exposed tile boundary. border_main.png is the separate
   // gray stone perimeter sheet (not cave dirt).
-  floorSheetUrl: '/textures/world/floor_cave.png',
+  floorSheetUrl: "/textures/world/floor_cave.png",
   // Material is per tile. The existing room is entirely brown dirt.
   terrainMaterials: {
-    brown: { filter: 'none', rubbleCell: [0, 0] },
-    green: { filter: 'hue-rotate(78deg)', rubbleCell: [0, 1] },
+    brown: { filter: "none", rubbleCell: [0, 0] },
+    green: { filter: "hue-rotate(78deg)", rubbleCell: [0, 1] },
   },
   floorCellPx: 128,
-  tileInnerCell: [1, 1],   // plain wavy dirt fill (H/V wrap diff ~0.31/0.69)
+  tileInnerCell: [1, 1], // plain wavy dirt fill (H/V wrap diff ~0.31/0.69)
   tileSurfaceCell: [5, 6], // top-exposed horizontal crust overlay (centered at y=64)
-  tileBottomCell: [5, 7],  // bottom-exposed overhang + shadow overlay (centered at y=64)
-  tileEdgeCell: [5, 5],    // side-exposed vertical edge overlay (right; flipped for left)
-  borderSheetUrl: '/textures/world/border_main.png', // gray stone FLOOR_BORDERTILE sheet
+  tileBottomCell: [5, 7], // bottom-exposed overhang + shadow overlay (centered at y=64)
+  tileEdgeCell: [5, 5], // side-exposed vertical edge overlay (right; flipX for left)
+  borderSheetUrl: "/textures/world/border_main.png", // gray stone FLOOR_BORDERTILE sheet
   borderCellPx: 128,
-  borderInnerCell: [0, 1],  // gray stone fill
-  borderTopCell: [2, 2],    // exposed top stone edge
-  borderBottomCell: [2, 1], // exposed bottom stone edge
-  borderEdgeCell: [2, 0],   // exposed side stone edge (right; flipped for left)
-  cavemanSheetUrl: '/textures/monsters/cave_man.png',
+  borderInnerCell: [0, 1], // gray stone fill
+  borderTopCell: [2, 1], // horizontal strip in LOWER half (centered on top edge)
+  borderTopShiftPx: 4, // (2,1) first fully solid row is y=68 (68-64=4px below center); shift up so outline starts on tile edge
+  borderSideOutlinePx: 15, // (2,0) outer solid black outline is at x=79 (79-64=15px past center); clip dirt-adjacent top border to meet it cleanly
+  borderBottomCell: [2, 2], // horizontal strip in UPPER half (centered on bottom edge)
+  borderEdgeCell: [2, 0], // vertical strip (right; flipX for left)
+  cavemanSheetUrl: "/textures/monsters/cave_man.png",
   cavemanCellPx: 128,
   cavemanIdleCell: [0, 2],
   cavemanWalkCells: [
-    [0, 0], [1, 0], [2, 0], [3, 0], [4, 0],
-    [5, 0], [6, 0], [7, 0], [0, 1], [1, 1],
+    [0, 0],
+    [1, 0],
+    [2, 0],
+    [3, 0],
+    [4, 0],
+    [5, 0],
+    [6, 0],
+    [7, 0],
+    [0, 1],
+    [1, 1],
   ] as const, // 10 frames (official entities.json key 2)
   cavemanChargeCells: [
-    [3, 6], [4, 6], [5, 6], [6, 6],
-    [7, 6], [0, 7], [1, 7], [2, 7],
+    [3, 6],
+    [4, 6],
+    [5, 6],
+    [6, 6],
+    [7, 6],
+    [0, 7],
+    [1, 7],
+    [2, 7],
   ] as const, // 8 frames (official entities.json key 32)
-  cavemanTumbleCells: [[6, 3], [7, 3], [0, 4], [1, 4]] as const,
+  cavemanTumbleCells: [
+    [6, 3],
+    [7, 3],
+    [0, 4],
+    [1, 4],
+  ] as const,
   cavemanCorpseCell: [4, 3], // face-down knocked-out pose (also used while stunned)
   cavemanBoxTiles: 1.1, // estimate
-  cavemanWalkFps: 15,   // official interval 4 at 60 FPS
+  cavemanWalkFps: 15, // official interval 4 at 60 FPS
   cavemanChargeFps: 30, // official interval 2 at 60 FPS
   cavemanTumbleFps: 10, // estimate
   // Official ENT_TYPE_MONS_CAVEMAN physics from Spelunky 2 entities.json
-  cavemanWalkSpeed: 1.2,      // max_speed 0.02 tiles/frame * 60
-  cavemanChargeSpeed: 4.5,    // max_speed 0.02 * sprint_factor 3.75 * 60
-  corpseElasticity: 0.5,     // legacy loose corpse response
-  corpseBounceMinVy: 2.5,    // tiles/sec threshold to stop micro-bouncing (estimate)
-  cavemanSightTiles: 6,       // horizontal line-of-sight range when facing player
+  cavemanWalkSpeed: 1.2, // max_speed 0.02 tiles/frame * 60
+  cavemanChargeSpeed: 4.5, // max_speed 0.02 * sprint_factor 3.75 * 60
+  corpseElasticity: 0.5, // legacy loose corpse response
+  corpseBounceMinVy: 2.5, // tiles/sec threshold to stop micro-bouncing (estimate)
+  cavemanSightTiles: 6, // horizontal line-of-sight range when facing player
   // Body Impact Lab v3.1 recovered caveman contact, as supplied.
   cavemanContact: {
-    damage: 1, knockbackXTilesPerFrame: 0.20, upTilesPerFrame: 0.10,
-    stunFrames: 0, invincibilityFrames: 80,
+    damage: 1,
+    knockbackXTilesPerFrame: 0.2,
+    upTilesPerFrame: 0.1,
+    stunFrames: 0,
+    invincibilityFrames: 80,
     // Provisional: integrate the horizontal kick once before normal input
     // can replace it. No control lock or stun timer is added.
     impulseFrames: 1,
   },
 
   // Official ENT_TYPE_CHAR_* animations from Spelunky 2 entities.json (char_cyan.png, 16x16 grid)
-  playerWhipCells: [[0, 4], [1, 4], [2, 4], [3, 4], [4, 4], [5, 4]] as const, // key 19, 6 frames
-  whipLashRow: 12,
-  whipLashBackCols: [10, 11, 12] as const, // coiled -> back curl -> wide arc
-  whipLashFwdCols: [13, 14, 15] as const,  // crescent smear -> curved tip -> straight lash
+  // Measured Spelunky 2 whip table: one 19-frame swing at 60 fps drives the
+  // player arm cell, the whip lash cell, the lash centre and the hitbox.
+  // Cells are flat 16x16 sheet indices (row * 16 + col). spriteFwd/spriteUp:
+  // lash centre offset (forward, up) in tiles from the player centre,
+  // mirrored by facing.
+  whipSwing: [
+    { frames: 3, player: 64, whip: 202, spriteFwd: -0.52, spriteUp: 0.32 },
+    { frames: 3, player: 65, whip: 203, spriteFwd: -0.52, spriteUp: 0.32 },
+    { frames: 3, player: 66, whip: 204, spriteFwd: -0.52, spriteUp: 0.32 },
+    { frames: 3, player: 67, whip: 205, spriteFwd: 0.45, spriteUp: 0.05 },
+    { frames: 3, player: 68, whip: 206, spriteFwd: 0.62, spriteUp: -0.3 },
+    { frames: 4, player: 69, whip: 207, spriteFwd: 0.62, spriteUp: -0.3 },
+  ] as const,
   dummyCorpseGroundCell: [2, 1] as const, // single still frame while dead/stunned on the floor
-  dummyCorpseAirCell: [2, 2] as const,    // single still frame while dead/stunned in midair
-  itemsSheetUrl: '/textures/items/items.png',
+  dummyCorpseAirCell: [2, 2] as const, // single still frame while dead/stunned in midair
+  itemsSheetUrl: "/textures/items/items.png",
   itemsCellPx: 128,
   // Uncropped 128x128 cell coords + opaque height & bottom transparent margin
   // so every prop renders uncropped and flush on the floor.
   potItem: { cell: [3, 1] as const, opaqueH: 72, bottomPadPx: 28 },
   crateItem: { cell: [2, 0] as const, opaqueH: 88, bottomPadPx: 18 },
   rockItem: { cell: [0, 1] as const, opaqueH: 38, bottomPadPx: 46 },
+  shotgunItem: { cell: [0, 3] as const }, // ENT_TYPE_ITEM_SHOTGUN in items.png (entities.json:25526-25528)
+  // Shotgun rules (tiles, frames at 60 Hz, +y up). Unmeasured effect timings are marked as guesses.
+  shotgun: {
+    cooldownFrames: 50,
+    pelletDelayFrames: 2, // pellets appear on frame 2 (press = frame 0)
+    pelletCount: 6,
+    pelletSpawnFwdTiles: 0.65, // from player center
+    pelletSpawnUpTiles: -0.15, // from player center
+    pelletVxMin: 0.2,
+    pelletVxMax: 0.4,
+    pelletVyMin: -0.025,
+    pelletVyMax: 0.025,
+    pelletHalfW: 0.2, // ENT_TYPE_ITEM_BULLET rect_collision side=0.2
+    pelletHalfH: 0.1, // ENT_TYPE_ITEM_BULLET rect_collision up_plus_down=0.1
+    pelletMaxLifeFrames: 120, // guess (at least 118 measured; max unknown)
+    pelletSpriteCell: [0, 14] as const, // ENT_TYPE_ITEM_BULLET in items.png (entities.json:20184-20186)
+    pelletSpriteTiles: 1.0, // ENT_TYPE_ITEM_BULLET width/height=1.0
+    damagePlayer: 4, // per shot (not per pellet)
+    damageCaveman: 3,
+    stunPlayerFrames: 120,
+    knockbackVx: 0.1,
+    knockbackVy: 0.1,
+    recoilVx: 0.2,
+    recoilVy: 0.05,
+    recoilFriction: 0.015, // grounded slide friction matching -0.185, -0.170, -0.155... (1.24 tiles)
+    recoilLockFrames: 6, // held movement does not cancel recoil in first 6 frames
+    // ENT_TYPE_FX_SHOTGUNBLAST in fx_big.png (entities.json:18727-18760): 5 frames, interval 2
+    muzzleFlash: {
+      sheetUrl: "/textures/items/fx_big.png",
+      cellPx: 256,
+      cells: [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1]] as const,
+      intervalFrames: 2,
+      sizeTiles: 1.25,
+    },
+    // Muzzle smoke puffs using fx_small.png white smoke cell (0,2). ALL timings/sizes are guesses.
+    muzzleSmoke: {
+      cell: [0, 2] as const,
+      count: 2, // guess
+      lifeFrames: 24, // guess
+      sizeStartTiles: 0.45, // guess
+      sizeEndTiles: 0.9, // guess
+      driftFwdTilesPerFrame: 0.02, // guess
+      riseTilesPerFrame: 0.015, // guess
+      opacity: 0.6, // guess
+    },
+  },
   // Existing crate loot items only (preserving exact relative weights from the full table).
   // Missing (not implemented in game yet): Parachute, Compass, Machete, Paste, Spring Shoes,
   // Spike Shoes, Boomerang, Web Gun, Camera, Pitcher's Mitt, Climbing Gloves, Spectacles,
   // Shotgun, Mattock, Teleporter, Crossbow, Freeze Ray, Cape, Powerpack, Jetpack, Plasma Cannon.
   crate: {
-    hp: 1, whipImpulse: 0.10,
+    hp: 1,
+    whipImpulse: 0.1,
+    // Horizontal measured for stunned players. Vertical and either-axis
+    // eligibility are provisional. Crates have no stun timer.
+    bodyImpact: { minX: 0.1, minY: 0.1, scaleX: 0.8, up: 0.1 },
     loot: [
-      { kind: 'bombBag' as const, weight: 34.06, cell: [0, 2] as const, bombs: 3, ropes: 0, wTiles: 0.40, hTiles: 0.56, spriteTiles: 1.0, bottomPadPx: 20 },
-      { kind: 'ropePile' as const, weight: 34.06, cell: [0, 6] as const, bombs: 0, ropes: 3, wTiles: 0.40, hTiles: 0.56, spriteTiles: 1.0, bottomPadPx: 28 },
-      { kind: 'bombBox' as const, weight: 2.04, cell: [1, 2] as const, bombs: 12, ropes: 0, wTiles: 0.78, hTiles: 0.78, spriteTiles: 1.25, bottomPadPx: 22 },
+      {
+        kind: "bombBag" as const,
+        weight: 34.06,
+        cell: [0, 2] as const,
+        bombs: 3,
+        ropes: 0,
+        wTiles: 0.4,
+        hTiles: 0.56,
+        spriteTiles: 1.0,
+        bottomPadPx: 20,
+      },
+      {
+        kind: "ropePile" as const,
+        weight: 34.06,
+        cell: [0, 6] as const,
+        bombs: 0,
+        ropes: 3,
+        wTiles: 0.4,
+        hTiles: 0.56,
+        spriteTiles: 1.0,
+        bottomPadPx: 28,
+      },
+      {
+        kind: "bombBox" as const,
+        weight: 2.04,
+        cell: [1, 2] as const,
+        bombs: 12,
+        ropes: 0,
+        wTiles: 0.78,
+        hTiles: 0.78,
+        spriteTiles: 1.25,
+        bottomPadPx: 22,
+      },
     ] as const,
     openHeld: {
       forwardTiles: 0.42,
       upTiles: 0.04,
       vxOptions: [0.02, 0.03] as const, // tiles/frame forward
-      vy: 0.10, // tiles/frame up
+      vy: 0.1, // tiles/frame up
     },
     openWhip: {
       delayFrames: 12, // frames after whip press
       vxMin: -0.05,
       vxMax: 0.05,
       vxStep: 0.01,
-      vy: 0.10, // tiles/frame up
+      vy: 0.1, // tiles/frame up
     },
     pickupPopup: {
-      durationSec: 0.75,    // float + fade duration (estimate)
+      durationSec: 0.75, // float + fade duration (estimate)
       riseTilesPerSec: 1.4, // upward drift above player head (estimate)
       startAboveHeadTiles: 0.45,
       sizeTiles: 0.75,
@@ -181,21 +305,21 @@ export const CONFIG = {
   stunBirdsFrames: 12,
   stunBirdsFps: 12,
   blood: {
-    sheetUrl: '/textures/items/fx_small.png',
+    sheetUrl: "/textures/items/fx_small.png",
     cellPx: 128,
-    cell: [0, 0] as const,  // official glossy red blood drop
-    countPerHit: 8,         // estimate
-    minSpeedTiles: 2,       // estimate
-    maxSpeedTiles: 6,       // estimate
-    upSpeedMinTiles: 3,     // estimate
-    upSpeedMaxTiles: 7,     // estimate
-    gravityScale: 1,        // falls with CONFIG.gravity
-    sizeTiles: 0.22,        // estimate
-    lifetime: 1.5,          // sec (estimate)
-    fadeTime: 0.6,          // sec fade out at end of lifetime (estimate)
-    maxParticles: 120,      // hard cap on active particles
+    cell: [0, 0] as const, // official glossy red blood drop
+    countPerHit: 8, // estimate
+    minSpeedTiles: 2, // estimate
+    maxSpeedTiles: 6, // estimate
+    upSpeedMinTiles: 3, // estimate
+    upSpeedMaxTiles: 7, // estimate
+    gravityScale: 1, // falls with CONFIG.gravity
+    sizeTiles: 0.22, // estimate
+    lifetime: 1.5, // sec (estimate)
+    fadeTime: 0.6, // sec fade out at end of lifetime (estimate)
+    maxParticles: 120, // hard cap on active particles
   },
-  bgUrl: '/textures/world/bg_cave.png',
+  bgUrl: "/textures/world/bg_cave.png",
   bgTilePx: 512, // world px per background repeat (seamless 512x512; ~2.5x1.4 repeats in view)
 
   // Player-1 HUD. All boxes are CSS px relative to origin (originX, originY)
@@ -203,14 +327,14 @@ export const CONFIG = {
   // the 32px-chunk hud.png atlas (modlunky2 hud.rs chunk map); each sprite is
   // alpha-cropped, then fitted inside its box (aspect kept, centred, bottom-aligned).
   hud: {
-    sheetUrl: '/textures/ui/hud.png',
+    sheetUrl: "/textures/ui/hud.png",
     scale: 1,
     originX: 16,
     originY: 12,
-    tint: '#4b7a9c',
-    heartCell: [0, 192, 64, 256] as const,   // hud_heart chunk (0,6)-(2,8)
-    bombCell: [128, 64, 192, 128] as const,  // hud_bomb chunk (4,2)-(6,4)
-    ropeCell: [192, 64, 256, 128] as const,  // hud_rope chunk (6,2)-(8,4)
+    tint: "#4b7a9c",
+    heartCell: [0, 192, 64, 256] as const, // hud_heart chunk (0,6)-(2,8)
+    bombCell: [128, 64, 192, 128] as const, // hud_bomb chunk (4,2)-(6,4)
+    ropeCell: [192, 64, 256, 128] as const, // hud_rope chunk (6,2)-(8,4)
     heartBox: [0, 0, 62, 54] as const,
     healthText: { x: 50, y: 30, h: 26 } as const,
     bombBox: [100, 16, 35, 38] as const,
@@ -218,65 +342,85 @@ export const CONFIG = {
     ropeBox: [155, 18, 48, 36] as const,
     ropeText: { x: 200, y: 37, h: 17 } as const,
     iconAlpha: 0.85,
-    textColor: '#d6d6d6',
-    outlineColor: '#222222',
+    textColor: "#d6d6d6",
+    outlineColor: "#222222",
     outlinePx: 2,
   },
 
   // Official extracted WAV effects copied into public/sounds/.
   sounds: {
-    whip: '/sounds/whip01b.wav',
-    whipHit: '/sounds/whip02b.wav',
-    potBreak: '/sounds/destructible_ceramic01.wav',
-    crateBreak: '/sounds/crate_break_01.wav',
-    rockPush: '/sounds/collision_rock_hard_01.wav',
-    enemyDie: '/sounds/caveman_death01.wav',
-    stunWake: '/sounds/stun_wake_01.wav',
-    jump: '/sounds/player_jump04.wav',
-    ledgeGrab: '/sounds/grab_ledge_solid_01.wav',
-    bombExplode: '/sounds/explosion_a01_limit.wav',
-    throw: '/sounds/classic_throw.wav',
+    whip: "/sounds/whip01b.wav",
+    whipHit: "/sounds/whip02b.wav",
+    potBreak: "/sounds/destructible_ceramic01.wav",
+    crateBreak: "/sounds/crate_break_01.wav",
+    rockPush: "/sounds/collision_rock_hard_01.wav",
+    enemyDie: "/sounds/caveman_death01.wav",
+    stunWake: "/sounds/stun_wake_01.wav",
+    jump: "/sounds/player_jump04.wav",
+    ledgeGrab: "/sounds/grab_ledge_solid_01.wav",
+    bombExplode: "/sounds/explosion_a01_limit.wav",
     damage: [
-      '/sounds/blood_splurt01.wav',
-      '/sounds/blood_splurt02.wav',
-      '/sounds/blood_splurt03.wav',
-      '/sounds/blood_splurt04.wav',
-      '/sounds/blood_splurt05.wav',
+      "/sounds/blood_splurt01.wav",
+      "/sounds/blood_splurt02.wav",
+      "/sounds/blood_splurt03.wav",
+      "/sounds/blood_splurt04.wav",
+      "/sounds/blood_splurt05.wav",
     ],
-    pickupRock: '/sounds/pick_up_rock.wav',
-    pickupPot: '/sounds/pick_up_pot.wav',
-    pickupCrate: '/sounds/pick_up_crate.wav',
-    pickupBomb: '/sounds/pick_up_bomb.wav',
-    pickupBody: '/sounds/pick_up_body.wav',
+    pickupRock: "/sounds/pick_up_rock.wav",
+    pickupPot: "/sounds/pick_up_pot.wav",
+    pickupCrate: "/sounds/pick_up_crate.wav",
+    pickupBomb: "/sounds/pick_up_bomb.wav",
+    pickupBody: "/sounds/pick_up_body.wav",
+    pickupShotgun: "/sounds/pick_up_shotgun.wav",
+    shotgunFire: [
+      "/sounds/shotgun_fire01.wav",
+      "/sounds/shotgun_fire02.wav",
+      "/sounds/shotgun_fire03.wav",
+      "/sounds/shotgun_fire04.wav",
+    ],
+    shotgunRicochet: [
+      "/sounds/ricochet01.wav",
+      "/sounds/ricochet02.wav",
+      "/sounds/ricochet03.wav",
+    ],
+    shotgunSnap: [
+      "/sounds/shotgun_snap01.wav",
+      "/sounds/shotgun_snap02.wav",
+    ],
+    pickupSting: "/sounds/item_get_sting.wav",
+    dropItem: "/sounds/imp_drop.wav",
+    ropeGrab: "/sounds/climb_ladder07.wav",
     ropeThrow: [
-      '/sounds/rope_toss_01.wav',
-      '/sounds/rope_toss_02.wav',
-      '/sounds/rope_toss_03.wav',
-      '/sounds/rope_toss_04.wav',
+      "/sounds/rope_toss_01.wav",
+      "/sounds/rope_toss_02.wav",
+      "/sounds/rope_toss_03.wav",
+      "/sounds/rope_toss_04.wav",
     ],
     ropeAttach: [
-      '/sounds/rope_attach.wav',
-      '/sounds/rope_attach01.wav',
-      '/sounds/rope_attach02.wav',
-      '/sounds/rope_attach03.wav',
-      '/sounds/rope_attach04.wav',
-      '/sounds/rope_attach05.wav',
-      '/sounds/rope_attach06.wav',
-      '/sounds/rope_attach07.wav',
-      '/sounds/rope_attach08.wav',
-      '/sounds/rope_attach09.wav',
+      "/sounds/rope_attach.wav",
+      "/sounds/rope_attach01.wav",
+      "/sounds/rope_attach02.wav",
+      "/sounds/rope_attach03.wav",
+      "/sounds/rope_attach04.wav",
+      "/sounds/rope_attach05.wav",
+      "/sounds/rope_attach06.wav",
+      "/sounds/rope_attach07.wav",
+      "/sounds/rope_attach08.wav",
+      "/sounds/rope_attach09.wav",
     ],
     bodyHit: [
-      '/sounds/body_thud01.wav',
-      '/sounds/body_thud02.wav',
-      '/sounds/body_thud03.wav',
-      '/sounds/body_thud04.wav',
-      '/sounds/body_thud05.wav',
-      '/sounds/body_thud06.wav',
-      '/sounds/body_thud07.wav',
-      '/sounds/body_thud08.wav',
+      "/sounds/body_thud01.wav",
+      "/sounds/body_thud02.wav",
+      "/sounds/body_thud03.wav",
+      "/sounds/body_thud04.wav",
+      "/sounds/body_thud05.wav",
+      "/sounds/body_thud06.wav",
+      "/sounds/body_thud07.wav",
+      "/sounds/body_thud08.wav",
     ],
   },
+  soundMasterVolume: 0.7, // post-normalization master gain for all SFX
+  inventoryCap: 99, // hard limit for bomb/rope counters
 
   player: {
     widthTiles: 0.56, // 2 * half-width 0.28 (measured)
@@ -296,6 +440,13 @@ export const CONFIG = {
     jumpVelocityTilesPerFrame: 0.1803,
     ledgeJumpVelocityTilesPerFrame: 0.1603, // Overlunky-measured hang jump launch
     ledgeHangDepthTiles: 0.7, // Overlunky-measured hang position below ledge top
+    crawlOff: {
+      // Provisional crossing threshold. Last observed crawl centre was 0.15296 past the edge.
+      triggerTiles: 0.16,
+      frames: 29,
+      descentTilesPerFrame: 0.02302,
+      cells: [36, 37, 38, 39, 40, 41, 42], // Existing reach, turn and lower poses.
+    },
     jumpCutPerFrame: 0.8, // vy multiplier each airborne rising frame without Space held
     maxFallSpeedTilesPerFrame: 0.4, // player terminal velocity (24 tiles/sec)
     coyoteFrames: 4, // airborne frames after walk-off where jump is still accepted
@@ -306,54 +457,130 @@ export const CONFIG = {
       { minTiles: 32, damage: 99, stunFrames: 0, bounceVy: 0 },
       { minTiles: 24, damage: 4, stunFrames: 100, bounceVy: 0.25 },
       { minTiles: 16, damage: 2, stunFrames: 100, bounceVy: 0.18 },
-      { minTiles: 8, damage: 1, stunFrames: 100, bounceVy: 0.10 },
+      { minTiles: 8, damage: 1, stunFrames: 100, bounceVy: 0.1 },
     ] as const,
     spriteBoxTiles: 1.25, // 1.25 x 1.25 sprite centered on player center (0.55 above feet)
     holdFrame: 43, // official "Hold" pose — char_cyan.png 'holding' tile (row 2, col 11); entities.json key 1
+    heldStillFrame: 151, // still "hands up" pose while carried (row 9, col 7)
   },
 
   rope: {
-    startingCount: 4, // Starting inventory from README.
-    grabRangeTiles: 0.50, topGrabAboveCenterTiles: 0.50,
+    startingCount: 99, // TEST: unlimited-ish rope inventory
+    grabRangeTiles: 0.5,
+    topGrabAboveCenterTiles: 0.5,
     floorJumpBlockedFrames: 6, // Includes the press frame.
     // Launch is sampled before gravity. Use the player's logical center.
-    launchUp: 0.34, centerAboveFeet: actorCenterAboveFeetTiles,
-    maxSegments: 7, firstSegmentDelay: 1, segmentInterval: 4,
-    climbStart: 0.032, climbAcceleration: 0.017, climbMax: 0.0725,
+    launchUp: 0.34,
+    centerAboveFeet: actorCenterAboveFeetTiles,
+    maxSegments: 7,
+    firstSegmentDelay: 1,
+    segmentInterval: 4,
+    climbStart: 0.032,
+    climbAcceleration: 0.017,
+    climbMax: 0.0725,
     whipFrames: 19,
     // Provisional hitbox estimates in tiles.
-    shotWidth: 0.20, shotHeight: 0.62, width: 0.50, segmentHeight: 1,
+    shotWidth: 0.2,
+    shotHeight: 0.62,
+    width: 0.5,
+    segmentHeight: 1,
     // Damage and direction measured. Tune X for ~2 tiles on a flat floor,
     // using the standard upward impulse, stun and protection provisionally.
     impact: { ...standardImpact, damage: 1, knockbackXTilesPerFrame: 0.09 },
     // Existing character sheet, zero-based cells. Climb cadence is visual tuning.
-    shotCell: [12, 9], anchorCell: [13, 9], singleCell: [14, 9],
-    middleCell: [0, 12], endCell: [5, 12], unrollingCell: [4, 12],
-    climbRow: 7, climbFrames: 10, climbFps: 15, restColumn: 0,
+    shotCell: [12, 9],
+    anchorCell: [13, 9],
+    singleCell: [14, 9],
+    middleCell: [0, 12],
+    endCell: [5, 12],
+    unrollingCell: [4, 12],
+    climbRow: 7,
+    climbFrames: 10,
+    climbFps: 15,
+    restColumn: 0,
   },
 
   // Measured center-to-center held offsets (+y up, x mirrored by facing) and hitboxes.
   // Player center origin is actorCenterAboveFeetTiles (0.55) above feet.
   // Unlisted items (bomb, dummy) keep their existing behaviour until specified.
   itemMetrics: {
-    crate:   { halfW: 0.40, halfH: 0.40,  centerOffsetY: -0.04,  spriteTiles: 1.25, holdX: 0.40, holdY: -0.050, holdYCrouch: -0.109 },
-    pot:     { halfW: 0.20, halfH: 0.325, centerOffsetY: -0.025, spriteTiles: 1.25, holdX: 0.35, holdY: -0.150, holdYCrouch: -0.199 },
-    idol:    { halfW: 0.23, halfH: 0.39,  centerOffsetY: -0.05,  spriteTiles: 1.25, holdX: 0.40, holdY: -0.050, holdYCrouch: -0.109 },
-    skull:   { halfW: 0.25, halfH: 0.225, centerOffsetY:  0.025, spriteTiles: 1.05, holdX: 0.35, holdY: -0.250, holdYCrouch: -0.349 },
-    shotgun: { halfW: 0.40, halfH: 0.18,  centerOffsetY: -0.01,  spriteTiles: 1.25, holdX: 0.35, holdY: -0.250, holdYCrouch: -0.359 },
-    rock:    { halfW: 0.16, halfH: 0.14,  centerOffsetY: -0.02,  spriteTiles: 1.25, holdX: 0.25, holdY: -0.250, holdYCrouch: -0.389 },
-    caveman: { halfW: 0.35, halfH: 0.425, centerOffsetY: -0.125, spriteTiles: 1.25, holdX: 0.25, holdY:  0.000, holdYCrouch:  0.000 },
+    crate: {
+      halfW: 0.4,
+      halfH: 0.4,
+      centerOffsetY: -0.04,
+      spriteTiles: 1.25,
+      holdX: 0.4,
+      holdY: -0.05,
+      holdYCrouch: -0.109,
+    },
+    pot: {
+      halfW: 0.2,
+      halfH: 0.325,
+      centerOffsetY: -0.025,
+      spriteTiles: 1.25,
+      holdX: 0.35,
+      holdY: -0.15,
+      holdYCrouch: -0.199,
+    },
+    idol: {
+      halfW: 0.23,
+      halfH: 0.39,
+      centerOffsetY: -0.05,
+      spriteTiles: 1.25,
+      holdX: 0.4,
+      holdY: -0.05,
+      holdYCrouch: -0.109,
+    },
+    skull: {
+      halfW: 0.25,
+      halfH: 0.225,
+      centerOffsetY: 0.025,
+      spriteTiles: 1.05,
+      holdX: 0.35,
+      holdY: -0.25,
+      holdYCrouch: -0.349,
+    },
+    shotgun: {
+      halfW: 0.4,
+      halfH: 0.18,
+      centerOffsetY: -0.01,
+      spriteTiles: 1.25,
+      holdX: 0.35,
+      holdY: -0.25,
+      holdYCrouch: -0.359,
+    },
+    rock: {
+      halfW: 0.16,
+      halfH: 0.14,
+      centerOffsetY: -0.02,
+      spriteTiles: 1.25,
+      holdX: 0.25,
+      holdY: -0.25,
+      holdYCrouch: -0.389,
+    },
+    caveman: {
+      halfW: 0.35,
+      halfH: 0.425,
+      centerOffsetY: -0.125,
+      spriteTiles: 1.25,
+      holdX: 0.25,
+      holdY: 0.0,
+      holdYCrouch: 0.0,
+    },
   },
   actorCenterAboveFeetTiles,
 
   // Carry / pick up & put down (S + J while crouching).
   // Legacy anchors below are still used only for unlisted items (bomb, dummy).
   carry: {
-    pickupFrame: 6, putDownFrame: 6, crateThrowFrame: 3,
-    bodyFwdTiles: 0.3,    // held body bottom-center in front of player centre
-    bodyLiftTiles: 0.02,  // held body bottom just above the feet
-    itemFwdTiles: 0.35,   // held item bottom-center at the hands, across the chest
-    itemLiftTiles: 0.58,  // held item bottom at the hand height
+    forcedReleaseSpeed: 0.1, // Measured on falls. Shared by all stun sources by design.
+    pickupFrame: 6,
+    putDownFrame: 6,
+    crateThrowFrame: 3,
+    bodyFwdTiles: 0.3, // held body bottom-center in front of player centre
+    bodyLiftTiles: 0.02, // held body bottom just above the feet
+    itemFwdTiles: 0.35, // held item bottom-center at the hands, across the chest
+    itemLiftTiles: 0.58, // held item bottom at the hand height
     rockHeldLiftTiles: 0.08, // held rock bottom lowered about 0.5 tile into the hands
     rockHeldSizeOfSpriteHeight: 0.33,
     rockHeldForwardOfSpriteHeight: 0.35,
@@ -362,9 +589,9 @@ export const CONFIG = {
       bomb: { xPx: 0, yPx: 25, sizePx: 80 },
     },
     putdownGapTiles: 0.3, // gap between player edge and put-down spot
-    putdownStun: 0.5,     // seconds an awake friendly (dummy) stays stunned after put down
-    breakFreeVx: 1.5,     // tiles/sec a freed caveman is shoved (estimate)
-    breakFreeVy: -2,      // tiles/sec upward pop on break-free (estimate)
+    putdownStun: 0.5, // seconds an awake friendly (dummy) stays stunned after put down
+    breakFreeVx: 1.5, // tiles/sec a freed caveman is shoved (estimate)
+    breakFreeVy: -2, // tiles/sec upward pop on break-free (estimate)
   },
 
   // Rocks released by putDown; values are in tiles per 1/60 s update.
@@ -381,43 +608,55 @@ export const CONFIG = {
 
   // Lit bombs use the shared thrown-object flight/collision code.
   bomb: {
-    ...projectileMotion, weight: 1, friction: 0.015, elasticity: 1,
+    ...projectileMotion,
+    weight: 1,
+    friction: 0.015,
+    elasticity: 1,
     impact: {
       ...standardImpact,
       invincibilityFrames: 0, // RANGE_TESTS.md:7, direct hits still respect active protection
       corpseKnockbackXScale: 1.3, // legacy enemy corpse scale
     },
-    widthTiles: 0.4, heightTiles: 0.4, // Bomb Physics Lab v1.0 collision box
+    widthTiles: 0.4,
+    heightTiles: 0.4, // Bomb Physics Lab v1.0 collision box
     spriteSizeTiles: 1.25, // original ENT_TYPE_ITEM_BOMB artwork scale
     // Native K only. Tiles per 60 Hz frame, positive Y up.
     nativeLaunch: {
-      vx: 0.23, forward: 0.15, up: 0.30, down: -0.15,
+      vx: 0.23,
+      forward: 0.15,
+      up: 0.3,
+      down: -0.15,
       centerAboveFeetTiles: actorCenterAboveFeetTiles, // 0.35 clearance plus 0.20 bomb half-height
       // Measured stationary facing right. Mirror for left and keep fixed while crawling.
       crouch: { vx: 0.15, vy: -0.075, lowerByTiles: 0.25 },
     },
     fuseSeconds: 151 / 60, // release is age zero, all nine fuse trials disappeared at age 151
-    startingCount: 4, // bomb inventory per player (editable; S2-style limited count)
+    startingCount: 99, // TEST: bomb inventory per player
     fuseExpiryEpsilonSeconds: 1e-12, // rounding guard for fixed-step countdown
     flashFastLastSeconds: 0.5,
     flashSlowIntervalSeconds: 0.25, // approved estimate
     flashFastIntervalSeconds: 0.06, // approved estimate
-    itemCells: [[0, 5], [1, 5]] as const, // normal/red bomb cells with matching alpha bounds
+    itemCells: [
+      [0, 5],
+      [1, 5],
+    ] as const, // normal/red bomb cells with matching alpha bounds
     itemBottomPadPx: [28, 28] as const, // measured transparent pixels below the two bomb cells
     itemVisibleCenterPx: [63, 65] as const, // center of their shared opaque bounds in items.png
     rotationRadiusTiles: 0.625, // original visual rolling radius
-    terrainRadiusTiles: 1.6,   // Explosion Terrain Lab v1.0, circle touching a tile's nearest edge or corner
-    blastRadiusTiles: 1.607,   // Empirical entity boundary [1.60421, 1.61000), independent of terrain.
-    blastDamage: 11,           // 10 explosive + 1 fire (spelunky.wiki 2:Bomb); power bomb variant would be 3 tiles / 20 damage
+    terrainRadiusTiles: 1.6, // Explosion Terrain Lab v1.0, circle touching a tile's nearest edge or corner
+    blastRadiusTiles: 1.607, // Empirical entity boundary [1.60421, 1.61000), independent of terrain.
+    blastDamage: 11, // 10 explosive + 1 fire (spelunky.wiki 2:Bomb); power bomb variant would be 3 tiles / 20 damage
     blastStunFrames: 200,
     blastImpulse: {
-      distanceOrigin: 3, divisor: 9, verticalOffsetTiles: 0.80,
+      distanceOrigin: 3,
+      divisor: 9,
+      verticalOffsetTiles: 0.8,
       verticalDirectionAtZero: 1, // provisional upward tie-break
       // GROUND_TESTS.md:1,3,5,7. Relative to the resting bomb center at 0.20.
       centerAboveFeetTiles: { actor: actorCenterAboveFeetTiles, rock: 0.16 },
       deadPlayerUsesStartStep: false, // unmeasured: use ordinary body friction and wall rebound
     },
-    explosionSheetUrl: '/textures/items/fx_explosion.png',
+    explosionSheetUrl: "/textures/items/fx_explosion.png",
     explosionCellPx: 256,
     explosionFrameCount: 16,
     explosionFirstFrameUpdates: 3,
@@ -436,33 +675,58 @@ export const CONFIG = {
 
   // Cosmetic only. Speeds in tiles/update, spins in radians/update at 60 Hz.
   explosionEffects: {
-    rubbleSheetUrl: '/textures/items/fx_rubble.png',
+    rubbleSheetUrl: "/textures/items/fx_rubble.png",
     rubbleCellPx: 128,
     gravity: 0.01,
     primary: {
-      count: 4, spread: 0.40, size: [0.30, 0.60], up: [0.10, 0.30], spin: 0.20,
-      speedX: 0.20, // symmetric design range (observed -0.20 to +0.18)
+      count: 4,
+      spread: 0.4,
+      size: [0.3, 0.6],
+      up: [0.1, 0.3],
+      spin: 0.2,
+      speedX: 0.2, // symmetric design range (observed -0.20 to +0.18)
       maxFrames: 180, // safety cleanup for missed floors, not a measured lifetime
     },
     secondary: {
-      count: 2, size: [0.12, 0.24], up: [0.07, 0.15], speedX: 0.07,
+      count: 2,
+      size: [0.12, 0.24],
+      up: [0.07, 0.15],
+      speedX: 0.07,
       lifeFrames: [19, 33], // sample observed range as a design limit
-      spin: 0.25, fadeFrames: 7, // visual tuning
+      spin: 0.25,
+      fadeFrames: 7, // visual tuning
     },
     // Attached warmth on flying rubble, no separate emitter. These cells
     // and the clouds use the same fx_small sheet as the blood sprite.
-    flame: { cell: [2, 5], length: 1.9, width: 1.35, opacity: 0.85, fadeFrames: 40 },
+    flame: {
+      cell: [2, 5],
+      length: 1.9,
+      width: 1.35,
+      opacity: 0.85,
+      fadeFrames: 40,
+    },
     // Counts, radii, sizes, drift and linear growth in tiles are design choices.
     // Opacity, growth coefficients and ordinary smoke lifetime are measured.
     smoke: {
-      lateralDrift: 0.006, rise: [0.004, 0.014],
+      lateralDrift: 0.006,
+      rise: [0.004, 0.014],
       ordinary: {
-        cell: [1, 2], count: 8, spread: 1.35, size: [0.55, 1.05],
-        lifeFrames: [60, 80], growth: 0.01, opacity: 0.70,
+        cell: [1, 2],
+        count: 8,
+        spread: 1.35,
+        size: [0.55, 1.05],
+        lifeFrames: [60, 80],
+        growth: 0.01,
+        opacity: 0.7,
       },
       white: {
-        cell: [0, 2], count: 3, spread: 0.9, size: [1.1, 1.45],
-        lifeFrames: [60, 80], growth: 0.02, opacity: 1, // only the upper lifetime bound is known
+        cell: [0, 2],
+        count: 3,
+        spread: 0.9,
+        size: [1.1, 1.45],
+        lifeFrames: [60, 80],
+        growth: 0.02,
+        opacity: 1, // only the upper lifetime bound is known
       },
     },
   },
@@ -472,16 +736,56 @@ export const CONFIG = {
   bounceCutoff: 0.105, // provisional midpoint of the 0.100–0.110 interval
   objectPhysics: {
     rock: {
-      ...projectileMotion, weight: 1, friction: rockFriction, elasticity: 1,
+      ...projectileMotion,
+      weight: 1,
+      friction: rockFriction,
+      elasticity: 1,
       // Zero additional protection was measured for players. Preserve the enemy timer.
-      impact: { ...standardImpact, invincibilityFrames: 0, enemyInvincibilityFrames: standardImpact.invincibilityFrames },
+      impact: {
+        ...standardImpact,
+        invincibilityFrames: 0,
+        enemyInvincibilityFrames: standardImpact.invincibilityFrames,
+      },
     },
-    dummy: { ...projectileMotion, weight: 1, friction: 0.015, elasticity: 1, impact: { ...standardImpact } },
-    caveman: { ...projectileMotion, weight: 0.75, friction: 0.015, elasticity: 0.5, impact: { ...standardImpact } },
+    dummy: {
+      ...projectileMotion,
+      weight: 1,
+      friction: 0.015,
+      elasticity: 1,
+      impact: { ...standardImpact },
+    },
+    caveman: {
+      ...projectileMotion,
+      weight: 0.75,
+      friction: 0.015,
+      elasticity: 0.5,
+      impact: { ...standardImpact },
+    },
     // Preserve pot breakage and existing air drag.
     // Crate uses shared projectileMotion: w 0.75, f 0.04, e 1.0 (same as idol).
-    pot: { ...itemMotion, weight: 1, friction: 0.04, elasticity: 1, loose: { ...looseMotion }, breakOnImpact: true, impact: { ...standardImpact } },
-    crate: { ...projectileMotion, weight: 0.75, friction: 0.04, elasticity: 1, impact: { ...standardImpact } },
+    pot: {
+      ...itemMotion,
+      weight: 1,
+      friction: 0.04,
+      elasticity: 1,
+      loose: { ...looseMotion },
+      breakOnImpact: true,
+      impact: { ...standardImpact },
+    },
+    crate: {
+      ...projectileMotion,
+      weight: 0.75,
+      friction: 0.04,
+      elasticity: 1,
+      impact: { ...standardImpact },
+    },
+    shotgun: {
+      ...projectileMotion,
+      weight: 1,
+      friction: 0.04,
+      elasticity: 1,
+      impact: { ...standardImpact },
+    },
     corpse: { ...bodyMotion, impact: { ...standardImpact } },
   },
 
@@ -502,15 +806,15 @@ export const CONFIG = {
       jumpUpVx: 11.9,
       runJumpUpVx: 12.15,
       upVy: 10.55,
-      jumpUpVy: 12.0,       // upward launch while jumping (estimate)
-      runJumpUpVy: 11.5,    // upward launch while running-jumping (estimate)
+      jumpUpVy: 12.0, // upward launch while jumping (estimate)
+      runJumpUpVy: 11.5, // upward launch while running-jumping (estimate)
       forwardUpVy: 5.19,
-      downVy: 4.81,            // downward throw launch speed while airborne
-      downForwardVx: 9.5,      // horizontal launch for down throws (estimate)
-      runDownForwardVx: 7.5,   // down-throw launch while running (estimate)
+      downVy: 4.81, // downward throw launch speed while airborne
+      downForwardVx: 9.5, // horizontal launch for down throws (estimate)
+      runDownForwardVx: 7.5, // down-throw launch while running (estimate)
       // Measured transfer from a thrown body to a loose object.
       propPushSpeedScale: 0.8,
-      propPushUpTilesPerFrame: 0.10,
+      propPushUpTilesPerFrame: 0.1,
       // Direct body-to-bomb contacts retain the previous impulse.
       bombPushSpeedScale: 1,
       bombPushUpTilesPerSecond: 2,
@@ -536,6 +840,7 @@ export const CONFIG = {
   testPotTileX: 49.5,
   testCrateTileX: 51.5,
   testRockTileX: 40.5,
+  testShotgunTileX: 45.8, // right next to player spawn for immediate shotgun testing
   spawnRockTileX: 46.7, // overlaps the player's spawn edge for immediate pickup testing
 
   // Whip & combat. Exact requested values are unmarked; tuning values are marked "estimate".
@@ -543,37 +848,31 @@ export const CONFIG = {
     damage: 1,
     cavemanHp: 3,
     dummyHp: 4,
-    cavemanWidthTiles: 0.7,  // 2 * half-width 0.35 (measured)
+    cavemanWidthTiles: 0.7, // 2 * half-width 0.35 (measured)
     cavemanHeightTiles: 0.85, // 2 * half-height 0.425 (measured)
-    potSizeTiles: 0.65,      // legacy fallback (pot uses itemMetrics.pot)
-    crateSizeTiles: 0.80,    // 2 * half-width/height 0.40 (measured)
-    rockSizeTiles: 0.32,     // legacy fallback (rock uses itemMetrics.rock)
+    potSizeTiles: 0.65, // legacy fallback (pot uses itemMetrics.pot)
+    crateSizeTiles: 0.8, // 2 * half-width/height 0.40 (measured)
+    rockSizeTiles: 0.32, // legacy fallback (rock uses itemMetrics.rock)
 
-    duration: 0.25,        // sec total swing time (estimate)
-    backDuration: 0.1,     // sec early back + above phase (estimate)
-    cooldown: 0.08,        // sec recovery before next swing (estimate)
+    duration: 19 / 60, // one swing = 19 frames at 60 fps (measured)
+    backDuration: 9 / 60, // frames 1-9 use the back hitbox; strike sound at frame 10
+    cooldown: 0, // no post-swing lockout (measured: next press frame 21)
     strikeSoundDelay: 0.03, // tiny delay between swing whoosh and strike sound
 
-    // Hitboxes relative to player center X and feet Y, mirrored by facing (estimates).
-    backBehindTiles: 1.05, // reach behind center
-    backFrontTiles: 0.15,  // slight reach forward over head
-    backTopTiles: 1.45,    // height above feet
-    backBottomTiles: 0.25, // bottom height above feet
+    // Measured hitboxes: centre offset (forward, up) in tiles from the player
+    // centre (0.55 above feet), size in tiles, mirrored by facing.
+    hitBack: { fwd: -0.61, up: 0.37, w: 0.68, h: 0.78 }, // frames 1-9
+    hitFwd: { fwd: 0.75, up: -0.13, w: 0.66, h: 0.44 }, // frames 10-19
 
-    fwdStartTiles: 0.0,    // starts at player center
-    fwdReachTiles: 1.5,    // reach forward from center
-    fwdTopTiles: 0.95,     // height above feet
-    fwdBottomTiles: 0.1,   // bottom height above feet
-
-    impulseTilesPerFrame: 0.10, // each axis, scaled by target weight
+    impulseTilesPerFrame: 0.1, // each axis, scaled by target weight
     playerStunFrames: 25, // clean whip sample, no player damage
-    stunDuration: 6,       // enemy whip stun (seconds)
-    groundFriction: 20,    // legacy corpse deceleration in tiles/sec²
-    airDrag: 20,           // legacy corpse drag
+    stunDuration: 6, // enemy whip stun (seconds)
+    groundFriction: 20, // legacy corpse deceleration in tiles/sec²
+    airDrag: 20, // legacy corpse drag
 
     // Whipping while hanging flings the player off the ledge (estimates).
-    ledgeFlingVx: 3.5,     // tiles/sec away from wall
-    ledgeFlingVy: 5.5,     // tiles/sec upward hop off ledge
-    ledgeFlingTime: 0.15,  // sec fling horizontal impulse holds before normal air control
+    ledgeFlingVx: 3.5, // tiles/sec away from wall
+    ledgeFlingVy: 5.5, // tiles/sec upward hop off ledge
+    ledgeFlingTime: 0.15, // sec fling horizontal impulse holds before normal air control
   },
 } as const;

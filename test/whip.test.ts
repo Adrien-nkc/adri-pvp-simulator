@@ -74,6 +74,7 @@ function runFor(eng: Engine, seconds: number) {
   e.x = p.x + p.w + 0.6 * TILE;
   e.y = FLOOR_Y;
   pressWhip(eng);
+  eng.update(DT); // whip appears on the frame after the press (spec frame 2)
   check('starts in back phase', getWhipPhase(p) === 'back', `phase=${getWhipPhase(p)}`);
   check('not hit during early back phase', e.hp === WHIP.cavemanHp, `hp=${e.hp}`);
   runFor(eng, WHIP.duration);
@@ -88,6 +89,7 @@ function runFor(eng: Engine, seconds: number) {
   e.x = p.x - e.w - 0.1 * TILE;
   e.y = FLOOR_Y;
   pressWhip(eng);
+  eng.update(DT); // first visible whip frame (back phase)
   check('hit immediately during early back phase', e.hp === WHIP.cavemanHp - WHIP.damage, `hp=${e.hp}`);
   check('knocked backward (away from player)', e.vx < 0, `vx=${e.vx}`);
 }
@@ -100,6 +102,7 @@ function runFor(eng: Engine, seconds: number) {
   e.y = p.y - 1.1 * TILE;
   e.onGround = false;
   pressWhip(eng);
+  eng.update(DT); // first visible whip frame (back phase)
   check('enemy above player hit during early phase', e.hp === WHIP.cavemanHp - WHIP.damage, `hp=${e.hp}`);
   check('survivor above is stunned', e.stunT > 0, `stunT=${e.stunT}`);
 }
@@ -123,7 +126,10 @@ function runFor(eng: Engine, seconds: number) {
   const gDist = push(0);
   const aDist = push(1);
   check('grounded push including slide', Math.abs(gDist - 1.2) < 0.001, `distance=${gDist}`);
-  check('midair push including floor rebound', Math.abs(aDist - 1.965) < 0.001, `distance=${aDist}`);
+  // Updated expectation: the measured 19-frame table hides the press frame
+  // and connects on spec frame 11 (internal frame 10), so an airborne target
+  // falls further before being hit, lands sooner and travels 1.5 tiles.
+  check('midair push including floor rebound', Math.abs(aDist - 1.5) < 0.001, `distance=${aDist}`);
   check('midair push goes further than grounded push', aDist > gDist);
 }
 
@@ -153,6 +159,7 @@ function runFor(eng: Engine, seconds: number) {
   eng.setKey('KeyJ', true);
   eng.update(DT);
   eng.setKey('KeyJ', false);
+  eng.update(DT); // first visible whip frame (press frame shows no whip)
   const x0 = p.x;
   const y0 = p.y;
   const box0 = getWhipBox(p);

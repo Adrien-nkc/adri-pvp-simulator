@@ -25,8 +25,10 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       blood: new Image(),
       bg: new Image(),
       fxExplosion: new Image(),
+      fxBig: new Image(),
       rubble: new Image(),
       hud: new Image(),
+      corpse: new Image(),
     };
     images.player.src = SPRITE_URL;
     images.floor.src = CONFIG.floorSheetUrl;
@@ -36,8 +38,10 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     images.blood.src = CONFIG.blood.sheetUrl;
     images.bg.src = CONFIG.bgUrl;
     images.fxExplosion.src = CONFIG.bomb.explosionSheetUrl;
+    images.fxBig.src = CONFIG.shotgun.muzzleFlash.sheetUrl;
     images.rubble.src = CONFIG.explosionEffects.rubbleSheetUrl;
     images.hud.src = CONFIG.hud.sheetUrl;
+    images.corpse.src = '/textures/extracted/CHAR/char_colin_northward__a12.png';
     const sound = new SoundPlayer();
     const music = new MusicPlayer();
 
@@ -50,6 +54,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     window.addEventListener('resize', resize);
 
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
+      if (down) music.ensureStarted();
       if (down && e.code === 'KeyR' && !e.repeat) {
         onReset();
         return;
@@ -67,6 +72,8 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     const keyUp = onKey(false);
     window.addEventListener('keydown', keyDown);
     window.addEventListener('keyup', keyUp);
+    const onPointer = () => music.ensureStarted();
+    canvas.addEventListener('pointerdown', onPointer);
 
     let raf = 0;
     let last = performance.now();
@@ -92,6 +99,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       window.removeEventListener('resize', resize);
       window.removeEventListener('keydown', keyDown);
       window.removeEventListener('keyup', keyUp);
+      canvas.removeEventListener('pointerdown', onPointer);
       delete (window as any).gameEngine;
     };
   }, [engine, onReset]);

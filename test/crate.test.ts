@@ -115,6 +115,7 @@ function makeRoom() {
     p.facing = facing;
     p.held = crate;
     crate.crateContents = 'bombBag';
+    p.bombCount = 4; // Leave room for the +3 assertion under the 99-item cap.
     const startBombs = p.bombCount;
     const pCx = p.x + p.w / 2;
     const pCy = p.y - CONFIG.actorCenterAboveFeetTiles * TILE;

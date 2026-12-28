@@ -295,5 +295,23 @@ function jumpGrabCells(x: number, facing: 1 | -1, seconds = 0.9): { eng: Engine;
   assertCleanGrab('walk-off', cells, Math.max(0, hangStart), new Set([...JUMP_FALL_CELLS, ...WALK_CELLS]));
 }
 
+// Crawl-off uses the dedicated turn sequence. Jump and walk-off grabs above skip it.
+{
+  const { eng, p } = setup(PILLAR_RIGHT_X + .15296 * TILE - PLAYER_W / 2, 1);
+  p.y = PILLAR_TOP_Y;
+  eng.enemies.length = 0;
+  for (const prop of eng.props) prop.alive = false;
+  eng.setKey('KeyS', true);
+  eng.setKey('KeyD', true);
+  const cells = [];
+  for (let frame = 0; frame <= 29; frame++) {
+    eng.update(DT);
+    cells.push(humanCell(eng, frame * DT));
+  }
+  check('crawl-off plays all lowering poses in order and finishes on the normal hang',
+    [...new Set(cells)].join(' ') === '4,2 5,2 6,2 7,2 8,2 9,2 10,2 11,3' && p.hanging,
+    cells.join(' '));
+}
+
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);
