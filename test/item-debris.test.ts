@@ -6,6 +6,7 @@ import { floor, near, room, unit } from './worldHarness';
 const fx = CONFIG.itemDebris;
 for (const [kind, material, count, min, max] of [
   ['pot', 'ceramic', 4, .25, .5], ['skull', 'bone', 3, .3, .6],
+  ['eggplant', 'eggplant', 4, .28, .55],
 ] as const) {
   for (const cause of ['floor', 'ceiling', 'wall', 'whip', 'rock', 'pellet', 'blast']) {
     const { game, player, items: [item], tick } = room([{ kind, x: 20 }]);

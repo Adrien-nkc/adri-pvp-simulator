@@ -128,6 +128,42 @@ console.log('3. Other props do not emit dieCollision');
   check('rock: no dieCollision', !sounds.includes('dieCollision'), sounds.join(','));
 }
 
+console.log('4. Eggplant break uses eggplant_break, not ceramic potBreak');
+{
+  const eng = quietEngine();
+  const eggplant = eng.spawnProp('eggplant', 45 * TILE, FLOOR_Y);
+  // Drop from 4 tiles: exceeds fragileImpactSpeed and breaks on landing.
+  // (Props rest with their bottom at y=1920 in this arena, not FLOOR_Y.)
+  eggplant.y = FLOOR_Y - 4 * TILE;
+  eggplant.vy = 0; eggplant.onGround = false;
+  const sounds: SoundEvent[] = [];
+  for (let i = 0; i < 120 && eggplant.alive; i++) {
+    eng.update(FIXED_DT);
+    sounds.push(...eng.drainSounds());
+  }
+  check('eggplant: broke on drop', !eggplant.alive);
+  check('eggplant: emits eggplantBreak', sounds.includes('eggplantBreak'), sounds.join(','));
+  check('eggplant: not potBreak', !sounds.includes('potBreak'), sounds.join(','));
+  check('eggplant: spawned debris pieces', eng.itemDebris.pieces.length === CONFIG.itemDebris.materials.eggplant.count,
+    `pieces=${eng.itemDebris.pieces.length}`);
+}
+
+console.log('5. Skull break uses destructible_bone, not ceramic potBreak');
+{
+  const eng = quietEngine();
+  const skull = eng.spawnProp('skull', 45 * TILE, FLOOR_Y);
+  skull.y = FLOOR_Y - 4 * TILE;
+  skull.vy = 0; skull.onGround = false;
+  const sounds: SoundEvent[] = [];
+  for (let i = 0; i < 120 && skull.alive; i++) {
+    eng.update(FIXED_DT);
+    sounds.push(...eng.drainSounds());
+  }
+  check('skull: broke on drop', !skull.alive);
+  check('skull: emits boneBreak', sounds.includes('boneBreak'), sounds.join(','));
+  check('skull: not potBreak', !sounds.includes('potBreak'), sounds.join(','));
+}
+
 function atRestLocal(e: PropState) {
   return e.onGround && e.vx === 0 && e.vy === 0;
 }

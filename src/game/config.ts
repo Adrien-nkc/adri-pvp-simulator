@@ -56,6 +56,10 @@ type ItemResponse = 'durable' | 'fragile' | 'container' | 'locked' | 'special';
 const debrisMaterials = {
   ceramic: { count: 4, size: [.25, .50], box: .18, cells: [[4, 0], [6, 1]] },
   bone: { count: 3, size: [.30, .60], box: .20, cells: [[5, 0], [6, 0], [5, 3]] },
+  // S2 eggplant shatters into "worthless purple chunks" (wiki). The purple
+  // fx_rubble cells are teardrop/shard/blob sprites matching the eggplant's
+  // purple; [4,5] and [6,7] are pixel-identical duplicates on the sheet.
+  eggplant: { count: 4, size: [.28, .55], box: .20, cells: [[4, 5], [4, 6], [4, 7], [4, 8]] },
 } as const;
 
 // Provisional item-to-item tuning, in tiles/frame. The lab script lists test
@@ -455,6 +459,25 @@ export const CONFIG = {
       "/sounds/collision_dice_03.wav",
       "/sounds/collision_dice_04.wav",
       "/sounds/collision_dice_05.wav",
+    ],
+    eggplantBreak: [
+      "/sounds/eggplant_break_01.wav",
+      "/sounds/eggplant_break_02.wav",
+      "/sounds/eggplant_break_03.wav",
+      "/sounds/eggplant_break_04.wav",
+      "/sounds/eggplant_break_05.wav",
+      "/sounds/eggplant_break_06.wav",
+      "/sounds/eggplant_break_07.wav",
+      "/sounds/eggplant_break_08.wav",
+      "/sounds/eggplant_break_09.wav",
+      "/sounds/eggplant_break_10.wav",
+    ],
+    boneBreak: [
+      "/sounds/destructible_bone_01.wav",
+      "/sounds/destructible_bone_02.wav",
+      "/sounds/destructible_bone_03.wav",
+      "/sounds/destructible_bone_04.wav",
+      "/sounds/destructible_bone_05.wav",
     ],
     shotgunFire: [
       "/sounds/shotgun_fire01.wav",
@@ -858,7 +881,7 @@ export const CONFIG = {
     chest: carryableMotion(0.75, 'container'),
     lockedChest: carryableMotion(0.50, 'locked'),
     present: carryableMotion(0.75, 'container'),
-    eggplant: carryableMotion(1, 'fragile'),
+    eggplant: carryableMotion(1, 'fragile', { debris: 'eggplant' }),
     die: carryableMotion(0.75),
     shotgun: carryableMotion(1, 'special'),
     corpse: { ...bodyMotion, impact: { ...standardImpact } },

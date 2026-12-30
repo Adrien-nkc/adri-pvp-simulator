@@ -13,6 +13,8 @@ export type SoundEvent =
   | 'whip'
   | 'whipHit'
   | 'potBreak'
+  | 'eggplantBreak'
+  | 'boneBreak'
   | 'crateBreak'
   | 'rockPush'
   | 'enemyDie'

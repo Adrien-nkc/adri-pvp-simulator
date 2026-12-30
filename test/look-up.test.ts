@@ -125,5 +125,33 @@ function setup(): Engine {
     `held=${heldCell} tailCells=${[...new Set(tail)].join(' ')}`);
 }
 
+// Case 4: hanging + W looks (camera pan state) but never plays the look-up anim.
+{
+  console.log('Case 4: hanging look shows no look-up animation');
+  const eng = setup();
+  const p = eng.players[0];
+  p.x = 20 * TILE;
+  p.y = 20 * TILE;
+  p.vx = 0; p.vy = 0;
+  p.onGround = false;
+  p.hanging = true;
+  p.hangDir = 1;
+  p.facing = 1;
+  p.crouching = false;
+  eng.setKey('KeyW', true);
+  const cells: string[] = [];
+  for (let i = 0; i < Math.round(1 / DT); i++) {
+    eng.update(DT);
+    cells.push(playerCell(eng, i * DT));
+  }
+  eng.setKey('KeyW', false);
+  // Hang pose is flat cell 59 -> col 11, row 3. Look-up cells live on row 8.
+  check('lookUp state is active while hanging', p.lookUp === true, `lookUp=${p.lookUp}`);
+  check('hang frame never changes during W', cells.every((c) => c === '11,3'),
+    `cells=${[...new Set(cells)].join(' ')}`);
+  check('no look-up row-8 cell appears', cells.every((c) => !c.endsWith(',8')),
+    `cells=${[...new Set(cells)].join(' ')}`);
+}
+
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

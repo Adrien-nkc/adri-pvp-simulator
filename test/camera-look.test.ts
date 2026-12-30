@@ -138,5 +138,36 @@ function settle(eng: Engine, frames = 30) {
     `bottom=${(maxCamY + VIEW_H).toFixed(2)} levelH=${LEVEL_H}`);
 }
 
+// --- Case 6: hanging player looks up/down with the same camera pan ---
+{
+  console.log('Case 6: hanging look pans camera');
+  for (const [key, dir] of [['KeyW', -1], ['KeyS', 1]] as const) {
+    const eng = new Engine();
+    const p = eng.players[0];
+    // Mid-level hang: far enough from top/bottom clamps for a full pan.
+    p.x = 20 * TILE;
+    p.y = 20 * TILE;
+    p.vx = 0; p.vy = 0;
+    p.onGround = false;
+    p.hanging = true;
+    p.hangDir = 1;
+    p.facing = 1;
+    p.crouching = false;
+    eng.enemies.length = 0;
+    for (const prop of eng.props) prop.alive = false;
+    settle(eng);
+    const camY0 = eng.camY;
+    eng.setKey(key, true);
+    for (let i = 0; i < Math.round(1.2 / DT); i++) eng.update(DT);
+    eng.setKey(key, false);
+    const pan = eng.camY - camY0;
+    check(`hanging ${key}: still hanging`, p.hanging === true);
+    check(`hanging ${key}: lookUp flag`, p.lookUp === (key === 'KeyW'), `lookUp=${p.lookUp}`);
+    check(`hanging ${key}: pan distance`, Math.abs(Math.abs(pan) - PAN_PX) < 1,
+      `pan=${pan.toFixed(2)} expected=${dir * PAN_PX}`);
+    check(`hanging ${key}: pan direction`, Math.sign(pan) === dir, `pan=${pan.toFixed(2)}`);
+  }
+}
+
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

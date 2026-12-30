@@ -2076,6 +2076,7 @@ export class Engine {
 
   private stepHanging(p: PlayerState, dt: number, allowControls = true) {
     const { keys, pressed } = this.inputFor(p.id);
+    this.updateLook(p, dt);
     if (allowControls && p.human && pressed.has('KeyL')) this.useRope(p);
     p.vx = 0;
     p.vy = 0;
@@ -2487,8 +2488,13 @@ export class Engine {
     if (!('hp' in body) && body.kind !== 'shopItem') {
       const material = itemProfile(body.kind).world.debris;
       if (material) this.itemDebris.burst(material, body.x + body.w / 2, body.y - body.h / 2);
+      // S2 has dedicated break sounds per material (ceramic/bone/eggplant).
+      this.emitSound(
+        material === 'eggplant' ? 'eggplantBreak' :
+        material === 'bone' ? 'boneBreak' : 'potBreak');
+    } else {
+      this.emitSound('potBreak');
     }
-    this.emitSound('potBreak');
   }
 
   // Swept box covering this tick's motion so fast thrown bodies can't tunnel.
@@ -3535,9 +3541,11 @@ export class Engine {
   private updateLook(p: PlayerState, dt: number) {
     const { keys } = this.inputFor(p.id);
     const still = !keys.has('KeyA') && !keys.has('KeyD');
-    const canLook = p.onGround && still;
-    const up = canLook && !p.crouching && keys.has('KeyW');
-    const down = canLook && p.crouching && keys.has('KeyS');
+    // Hanging players look with W/S directly (no crouch state); the ledge
+    // hang sprite preempts the look-up animation frames in frameIndex.
+    const canLook = (p.onGround && still) || p.hanging;
+    const up = canLook && keys.has('KeyW') && (p.hanging || !p.crouching);
+    const down = canLook && keys.has('KeyS') && (p.hanging || p.crouching);
     p.lookUp = up;
     p.lookUpT = up ? p.lookUpT + dt : 0;
 
