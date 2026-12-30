@@ -373,6 +373,12 @@ export class Engine {
   camY = 0;
   prevCamX = 0;
   prevCamY = 0;
+  // Visual-only camera shake offsets (px), applied at render time. Driven by
+  // CONFIG.bomb.explosionShake; measured from real S2 at Screen Shake = Medium.
+  shakeX = 0;
+  shakeY = 0;
+  private shakeT = 0;
+  private shakeDur = 0;
 
   private readonly keys = new Set<string>();
   private readonly pressed = new Set<string>(); // edge-triggered, cleared each update
@@ -440,11 +446,13 @@ export class Engine {
   private readonly lootRandom: () => number;
   private readonly pelletRandom: () => number;
   private readonly dieRandom: () => number;
+  private readonly shakeRandom: () => number;
   constructor(lootSeed = Math.floor(Math.random() * 0x100000000)) {
     this.lootRandom = seededRandom(lootSeed);
     this.pelletRandom = seededRandom(lootSeed ^ 0x51a7);
     this.shopRandom = seededRandom(lootSeed ^ 0x5b09);
     this.dieRandom = seededRandom(lootSeed ^ 0xd1e);
+    this.shakeRandom = seededRandom(lootSeed ^ 0x5a8e);
     this.level = this.buildLevel();
     this.shop = new ShopSystem(this.level.w, this.level.h);
     const shouldSpawnShop =
@@ -1431,6 +1439,7 @@ export class Engine {
     this.stepBlood(dt);
     this.updateShopPresence(dt);
     this.updateCamera(dt);
+    this.stepShake();
     this.sampleDebugFlightTraces();
     this.pressed.clear();
     for (const input of this.controls.values()) input.pressed.clear();
@@ -3225,6 +3234,7 @@ export class Engine {
   }
 
   private detonateBomb(bomb: PropState) {
+    this.startExplosionShake();
     const cx = bomb.x + bomb.w / 2;
     const cy = bomb.y - bomb.h / 2;
     this.destroyBlastTerrain(cx / TILE, cy / TILE);
@@ -3702,6 +3712,32 @@ export class Engine {
   private clampCam(v: number, max: number): number {
     if (max <= 0) return max / 2; // level smaller than view: centre it
     return Math.max(0, Math.min(v, max));
+  }
+
+  // S2 explosion shake (Medium): ~3-frame attack to peak, then decay over
+  // durationFrames; independent random X/Y offsets (uniform_shake=false).
+  private startExplosionShake() {
+    const s = CONFIG.bomb.explosionShake;
+    this.shakeDur = s.durationFrames;
+    this.shakeT = s.durationFrames;
+  }
+
+  private stepShake() {
+    if (this.shakeT <= 0) {
+      this.shakeX = 0;
+      this.shakeY = 0;
+      return;
+    }
+    const s = CONFIG.bomb.explosionShake;
+    const progress = (this.shakeDur - this.shakeT) / Math.max(1, this.shakeDur - 1);
+    const attackEnd = s.attackFrames / s.durationFrames;
+    const env = progress < attackEnd
+      ? progress / attackEnd
+      : (1 - progress) / (1 - attackEnd);
+    const amp = s.amplitudeTiles * TILE * env;
+    this.shakeX = (this.shakeRandom() * 2 - 1) * amp;
+    this.shakeY = (this.shakeRandom() * 2 - 1) * amp;
+    this.shakeT--;
   }
 
   private updateCamera(dt: number) {

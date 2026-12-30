@@ -1158,8 +1158,8 @@ export function renderScene(
   alpha = 1, // render-interpolation factor; 1 = latest physics state
 ) {
   const a = Math.max(0, Math.min(1, alpha));
-  const camX = ix(engine.camX, engine.prevCamX, a);
-  const camY = ix(engine.camY, engine.prevCamY, a);
+  const camX = ix(engine.camX, engine.prevCamX, a) + engine.shakeX;
+  const camY = ix(engine.camY, engine.prevCamY, a) + engine.shakeY;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, cw, ch);

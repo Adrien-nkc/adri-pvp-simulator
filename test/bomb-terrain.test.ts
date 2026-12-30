@@ -176,3 +176,27 @@ test('diagonal contact inside the circle still uses origin-based impulse', () =>
   assert.ok(Math.abs(dummy.vx / unit - 1.25 / 9) < 1e-10);
   assert.ok(Math.abs(dummy.vy / unit + 1.20 / 9) < 1e-10);
 });
+
+test('explosion triggers the measured Medium camera shake', () => {
+  const s = CONFIG.bomb.explosionShake;
+  const { game, explode } = scene(18.5, 14.5);
+  explode();
+  let frames = 0;
+  let sawOffset = false;
+  let maxOff = 0;
+  const ampPx = s.amplitudeTiles * TILE;
+  while (frames < s.durationFrames + 4) {
+    game.update(FIXED_DT);
+    frames++;
+    const mag = Math.hypot(game.shakeX, game.shakeY);
+    if (mag > 0) sawOffset = true;
+    maxOff = Math.max(maxOff, mag);
+    if (frames === s.durationFrames) {
+      // Still inside the window: at most one step may remain.
+    }
+  }
+  assert.ok(sawOffset, 'shake offsets never became nonzero');
+  assert.ok(maxOff <= ampPx + 1e-6, `offset ${maxOff} exceeds amplitude ${ampPx}`);
+  assert.equal(game.shakeX, 0);
+  assert.equal(game.shakeY, 0);
+});

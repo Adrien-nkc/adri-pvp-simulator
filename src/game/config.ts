@@ -736,6 +736,14 @@ export const CONFIG = {
     fuseSeconds: 151 / 60, // release is age zero, all nine fuse trials disappeared at age 151
     startingCount: 99, // TEST: bomb inventory per player
     fuseExpiryEpsilonSeconds: 1e-12, // rounding guard for fixed-step countdown
+    // Camera shake on detonation. Medium setting measured via Overlunky:
+    // 12 frames, ~3-frame attack, linear-ish decay, peak ~0.6 tiles, independent
+    // X/Y random offsets (uniform_shake=false). amplitudeTiles is provisional.
+    explosionShake: {
+      durationFrames: 12,
+      attackFrames: 3,
+      amplitudeTiles: 0.6,
+    },
     flashFastLastSeconds: 0.5,
     flashSlowIntervalSeconds: 0.25, // approved estimate
     flashFastIntervalSeconds: 0.06, // approved estimate
