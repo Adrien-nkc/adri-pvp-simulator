@@ -19,7 +19,8 @@ export type ShopMarkerKind =
   | 'lamp_hang'
   | 'wanted_poster'
   | 'shop_sign'
-  | 'shop_door';
+  | 'shop_door'
+  | 'usa_flag';
 
 export type ShopItemId =
   | 'compass'

@@ -70,7 +70,7 @@ export class ShopSystem {
     return tx >= 0 && ty >= 0 && tx < this.width && ty < this.height;
   }
 
-  registerPlayer(playerId: number, initialMoney = CONFIG.shop.startingMoney): ShopPlayerState {
+  registerPlayer(playerId: number, initialMoney: number = CONFIG.shop.startingMoney): ShopPlayerState {
     let state = this.playerStates.get(playerId);
     if (!state) {
       state = { money: initialMoney, angered: false };
@@ -124,6 +124,14 @@ export class ShopSystem {
     };
 
     const resolvedType = shopType ?? rollShopType(rng);
+
+    // Weapon shop patriotism joke: hang a custom USA flag on the back wall
+    // (template cell templateX=4, localY=1 — a '.' shop_wall tile that mirrors
+    // with facing like every other marker).
+    if (resolvedType === 'weapon') {
+      const flagAnchor = cells.find(c => c.templateX === 4 && c.localY === 1);
+      if (flagAnchor) markers.push({ kind: 'usa_flag', tx: flagAnchor.tx, ty: flagAnchor.ty });
+    }
 
     // Draw shopkeeper name & stock after tile placement so ';' RNG consumption order is unchanged.
     const keeperMarker = markers.find(m => m.kind === 'shopkeeper');

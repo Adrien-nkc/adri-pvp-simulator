@@ -1106,6 +1106,9 @@ export const CONFIG = {
     woodWantedPosterCell: [6, 6] as const, // wanted_poster 2x2 (floorstyled_sheet.rs:172)
     woodWantedPosterTiles: 2,
     lampItemCell: [1, 10] as const, // ENT_TYPE_ITEM_LAMP in items.png (entities.json:22266-22290)
+    // Weapon-shop-only American flag (custom pixel sprite, no S2 equivalent).
+    usaFlagUrl: "/textures/store/usa_flag.png",
+    usaFlagWidthTiles: 2, // provisional display width
     levelsCompleted: 0, // provisional: default for price formula in later phases
     shopType: "general" as const, // fallback if shopType explicitly requested
     // Idle shopkeeper sprite (visual only; no AI/movement/combat/collision).

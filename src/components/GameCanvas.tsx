@@ -42,6 +42,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       shopkeeper: new Image(),
       hudText: new Image(),
       dieRoll: new Image(),
+      usaFlag: new Image(),
       shopEntities,
     };
     images.player.src = SPRITE_URL;
@@ -60,6 +61,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     images.shopkeeper.src = CONFIG.shop.shopkeeperSheetUrl;
     images.hudText.src = CONFIG.shop.hudTextSheetUrl;
     images.dieRoll.src = CONFIG.die.rollSheetUrl;
+    images.usaFlag.src = CONFIG.shop.usaFlagUrl;
     void document.fonts?.load(`italic 600 40px "${CONFIG.shop.dialogue.fontFamily}"`).catch(() => {});
     const sound = new SoundPlayer();
     const music = new MusicPlayer(engine.shop.rooms[0]?.shopType);

@@ -459,5 +459,29 @@ console.log('7. renderScene layering & fallback');
   );
 }
 
+console.log('N. USA flag marker only in weapon shops');
+{
+  const makeLevel = () => ({
+    w: 20,
+    h: 20,
+    solid: new Uint8Array(400),
+    material: new Array(400).fill('brown') as never[],
+  });
+  const place = (facing: 'right' | 'left', type: string) => {
+    const shop = new ShopSystem(20, 20);
+    const room = shop.placeRoom(makeLevel(), 'shop', 2, 2, facing, () => 0.5, type as never);
+    return room.markers.find(m => m.kind === 'usa_flag');
+  };
+
+  const flagR = place('right', 'weapon');
+  check('weapon shop (right) has usa_flag marker', !!flagR, JSON.stringify(flagR));
+  check('flag anchored on back wall (6,3)', flagR?.tx === 6 && flagR?.ty === 3, `${flagR?.tx},${flagR?.ty}`);
+  const flagL = place('left', 'weapon');
+  check('weapon shop (left) mirrors flag to (7,3)', flagL?.tx === 7 && flagL?.ty === 3, `${flagL?.tx},${flagL?.ty}`);
+  for (const t of ['general', 'clothing', 'specialty', 'hired_hand', 'pets', 'dice']) {
+    check(`${t} shop has no usa_flag`, place('right', t) === undefined);
+  }
+}
+
 console.log(failures === 0 ? 'ALL SHOP PHASE 1 TESTS PASSED' : `${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

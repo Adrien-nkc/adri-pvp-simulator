@@ -43,6 +43,7 @@ export interface RenderImages {
   shopkeeper?: HTMLImageElement;
   hudText?: HTMLImageElement;
   dieRoll?: HTMLImageElement;
+  usaFlag?: HTMLImageElement;
   shopEntities?: Partial<Record<ShopItemId, HTMLImageElement>>;
 }
 

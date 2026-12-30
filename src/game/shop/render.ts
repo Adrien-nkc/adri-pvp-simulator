@@ -11,6 +11,7 @@ export interface ShopRenderImages {
   items: HTMLImageElement;
   shopkeeper?: HTMLImageElement;
   hudText?: HTMLImageElement;
+  usaFlag?: HTMLImageElement;
   shopEntities?: Partial<Record<ShopItemId, HTMLImageElement>>;
 }
 
@@ -134,6 +135,20 @@ export function drawShopDecorations(
           cell[0] * cs, cell[1] * cs, span * cs, span * cs,
           x0, y0, snapX(m.tx + 0.5 + half) - x0, snapY(m.ty + 0.5 + half) - y0,
         );
+      } else if (m.kind === 'usa_flag' && images.usaFlag && images.usaFlag.naturalWidth > 0) {
+        // Weapon-shop flag: centered on the wall tile, top aligned to the tile
+        // top, aspect preserved from the sprite. Smoothing off for crisp pixels.
+        const flag = images.usaFlag;
+        const half = CONFIG.shop.usaFlagWidthTiles / 2;
+        const x0 = snapX(m.tx + 0.5 - half);
+        const x1 = snapX(m.tx + 0.5 + half);
+        const dw = x1 - x0;
+        const dh = Math.round(dw * flag.naturalHeight / flag.naturalWidth);
+        const y0 = snapY(m.ty);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(flag, 0, 0, flag.naturalWidth, flag.naturalHeight, x0, y0, dw, dh);
+        ctx.restore();
       } else if (m.kind === 'lamp_hang' && wood && wood.naturalWidth > 0 && images.items.naturalWidth > 0) {
         const x0 = snapX(m.tx);
         const y0 = snapY(m.ty);
