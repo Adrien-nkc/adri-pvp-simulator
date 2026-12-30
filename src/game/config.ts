@@ -1159,6 +1159,7 @@ export const CONFIG = {
         { url: "/OST/morning weather store music.ogg", loopStart: 0, loopEnd: 134.0145 },
         { url: "/OST/sky beat store music.ogg", loopStart: 0, loopEnd: 63.2301 },
         { url: "/OST/the stash store music.ogg", loopStart: 0, loopEnd: 13.0565 },
+        { url: "/OST/the stash original store music.ogg", loopStart: 0, loopEnd: 163.3347 },
       ],
       // Provisional vibe mapping (unverified by ear): each shop type gets the
       // OST tracks that best match its feel; one is picked per game.
@@ -1166,7 +1167,7 @@ export const CONFIG = {
         general: ["/OST/90s chords store music.ogg", "/OST/90s try store music.ogg"],
         clothing: ["/OST/Relax Jazz store music.ogg", "/OST/bossa nova act II store music.ogg"],
         weapon: ["/OST/SOMEDAY Tatsuro Yamashita store music.ogg"],
-        specialty: ["/OST/the stash store music.ogg", "/OST/fruity awgo store music.ogg"],
+        specialty: ["/OST/the stash original store music.ogg", "/OST/fruity awgo store music.ogg"],
         hired_hand: ["/OST/JAZZ TRY store music.ogg", "/OST/sky beat store music.ogg"],
         pets: ["/OST/morning weather store music.ogg", "/OST/bossa nova tutorial store music.ogg"],
         dice: ["/OST/sky beat store music.ogg", "/OST/90s try store music.ogg"],

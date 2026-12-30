@@ -1,0 +1,1 @@
+Throwing a bomb while on an edge is not the same as real spelunky 2. it seems it follows the same physics as throwing another player while on an edge, check that on spelunky 2.
