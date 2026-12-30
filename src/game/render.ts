@@ -8,6 +8,14 @@ import {
 import { CONFIG } from "./config";
 import { explosionFrame } from "./explosionEffects";
 import {
+  drawShopBackdrop,
+  drawShopDecorations,
+  drawShopDialogue,
+  drawShopkeepers,
+  drawShopStock,
+  drawShopWoodTile,
+} from "./shop/render";
+import {
   TILE,
   type BloodParticle,
   type EnemyState,
@@ -28,6 +36,9 @@ export interface RenderImages {
   rubble?: HTMLImageElement;
   hud?: HTMLImageElement;
   corpse?: HTMLImageElement;
+  floorWood?: HTMLImageElement;
+  shopkeeper?: HTMLImageElement;
+  hudText?: HTMLImageElement;
 }
 
 const WALK_FRAMES = 8; // frames 2-9
@@ -35,10 +46,12 @@ const STAND_FRAME = 0; // frame 1 (zero-based)
 
 function frameIndex(p: PlayerState, heldByCarrier = false): number {
   const fps = CONFIG.player.walkAnimFps;
-  // A carried player/dummy who is not stunned holds one still "hands up"
-  // frame — no animation. Stunned falls through to the corpse frames below,
-  // dead is handled by the caller before frameIndex runs.
-  if (heldByCarrier && p.stunT <= 0) return CONFIG.player.heldStillFrame;
+  // A carried player/dummy: the dedicated carried pose while stunned, the
+  // still "hands up" frame otherwise. Dead is handled by the caller before
+  // frameIndex runs; recovery just falls back to heldStillFrame here.
+  if (heldByCarrier) {
+    return p.stunT > 0 ? CONFIG.player.carriedStunFrame : CONFIG.player.heldStillFrame;
+  }
   // Official ENT_TYPE_CHAR key 19: whip arm cells ride the same 19-frame
   // swing counter as the lash (flat sheet indices 64-69). Frame 0 is the
   // press frame — the whip has not appeared yet, show the normal pose.
@@ -166,7 +179,7 @@ function drawStunBirds(
     fs,
     fs,
     cx - bw / 2,
-    topY - bw * 0.75,
+    topY - bw * CONFIG.stunBirdsHeightFactor,
     bw,
     bw,
   );
@@ -178,9 +191,10 @@ function drawProp(
   prop: PropState,
   alpha: number,
   visualSizePx?: number,
+  correctionX = 0,
 ) {
   if (!prop.alive) return;
-  const px = ix(prop.x, prop.prevX, alpha);
+  const px = ix(prop.x, prop.prevX, alpha) + correctionX;
   const py = ix(prop.y, prop.prevY, alpha);
   const boxSize =
     visualSizePx ??
@@ -235,23 +249,7 @@ function drawProp(
   }
   if (itemsImg.naturalWidth > 0) {
     const cs = CONFIG.itemsCellPx;
-    const item =
-      prop.kind === "pot"
-        ? CONFIG.potItem
-        : prop.kind === "crate"
-          ? CONFIG.crateItem
-          : prop.kind === "shotgun"
-            ? CONFIG.shotgunItem
-            : CONFIG.rockItem;
-    const metric =
-      prop.kind === "pot"
-        ? CONFIG.itemMetrics.pot
-        : prop.kind === "crate"
-          ? CONFIG.itemMetrics.crate
-          : prop.kind === "shotgun"
-            ? CONFIG.itemMetrics.shotgun
-            : CONFIG.itemMetrics.rock;
-    // Sprite is centered on the item center (1.25 x 1.25 tiles); hitbox offset does not move it.
+    const metric = CONFIG.itemMetrics[prop.kind];
     const drawSize = visualSizePx ?? metric.spriteTiles * TILE;
     const itemCx = px + prop.w / 2;
     const itemCy = py - prop.h / 2 + metric.centerOffsetY * TILE;
@@ -261,8 +259,8 @@ function drawProp(
       ctx.scale(-1, 1);
       ctx.drawImage(
         itemsImg,
-        item.cell[0] * cs,
-        item.cell[1] * cs,
+        metric.cell[0] * cs,
+        metric.cell[1] * cs,
         cs,
         cs,
         -drawSize / 2,
@@ -274,8 +272,8 @@ function drawProp(
     } else {
       ctx.drawImage(
         itemsImg,
-        item.cell[0] * cs,
-        item.cell[1] * cs,
+        metric.cell[0] * cs,
+        metric.cell[1] * cs,
         cs,
         cs,
         itemCx - drawSize / 2,
@@ -413,6 +411,20 @@ function drawDebris(
 ) {
   if (!images.rubble?.naturalWidth) return;
   const { rubbleCellPx: cs, flame, secondary } = CONFIG.explosionEffects;
+  for (const piece of engine.itemDebris.pieces) {
+    const [col, row] = piece.cell;
+    ctx.save();
+    ctx.translate(
+      ix(piece.x, piece.prevX, a) + piece.w / 2,
+      ix(piece.y, piece.prevY, a) - piece.h / 2,
+    );
+    ctx.rotate(piece.angle - (piece.age && !piece.onGround ? (1 - a) * piece.spin : 0));
+    ctx.drawImage(
+      images.rubble, col * cs, row * cs, cs, cs,
+      -piece.widthPx / 2, -piece.heightPx / 2, piece.widthPx, piece.heightPx,
+    );
+    ctx.restore();
+  }
   const small = CONFIG.blood.cellPx;
   for (const piece of engine.explosionEffects.debris) {
     const [col, row] = CONFIG.terrainMaterials[piece.material].rubbleCell;
@@ -607,7 +619,23 @@ function drawPlayer(
   // air/ground still frames from the character sheet (the diagonal cell is
   // the tumble pose), same facing flip, and no stun birds (birds only draw
   // for living stunned entities). At rest it falls back to the corpse image.
-  if (!p.alive && !thrownFlight && corpseImg && corpseImg.naturalWidth > 0) {
+  // A carried dead player/dummy uses the same carried pose as a carried
+  // stunned one — frame-for-frame, no birds (birds only draw for the living).
+  if (!p.alive && heldByCarrier && img.naturalWidth > 0) {
+    const fs = img.naturalWidth / 16;
+    const idx = CONFIG.player.carriedStunFrame;
+    ctx.drawImage(
+      img,
+      (idx % 16) * fs,
+      Math.floor(idx / 16) * fs,
+      fs,
+      fs,
+      dx,
+      dy,
+      box,
+      box,
+    );
+  } else if (!p.alive && !thrownFlight && corpseImg && corpseImg.naturalWidth > 0) {
     ctx.drawImage(
       corpseImg,
       0,
@@ -1073,6 +1101,13 @@ export function renderScene(
   ctx.scale(scale, scale);
   ctx.translate(-camX, -camY);
 
+  // Snap tile edges to whole device pixels so neighboring tiles share the exact
+  // same integer boundary (width = nextEdge - thisEdge) with no sub-pixel seams.
+  const snapX = (tx: number) =>
+    Math.round((ox + (tx * TILE - camX) * scale) * dpr);
+  const snapY = (ty: number) =>
+    Math.round((oy + (ty * TILE - camY) * scale) * dpr);
+
   // background: bg_cave tiled
   if (images.bg.naturalWidth > 0) {
     const bg = CONFIG.bgTilePx;
@@ -1084,6 +1119,7 @@ export function renderScene(
       }
     }
   }
+  drawShopBackdrop(ctx, engine.shop, images, snapX, snapY, drawTileCell);
 
   // Held entities have one draw pass, selected by the carrier's climbing state.
   const heldSet = new Set(
@@ -1113,13 +1149,11 @@ export function renderScene(
   const hasBorder = images.border.naturalWidth > 0;
   const isBedrock = (tx: number, ty: number) =>
     hasBorder && isSolid(tx, ty) && isBorderTile(tx, ty);
-
-  // Snap tile edges to whole device pixels so neighboring tiles share the exact
-  // same integer boundary (width = nextEdge - thisEdge) with no sub-pixel seams.
-  const snapX = (tx: number) =>
-    Math.round((ox + (tx * TILE - camX) * scale) * dpr);
-  const snapY = (ty: number) =>
-    Math.round((oy + (ty * TILE - camY) * scale) * dpr);
+  const hasShopWood = !!(
+    images.floorWood && images.floorWood.naturalWidth > 0
+  );
+  const isShopWood = (tx: number, ty: number) =>
+    hasShopWood && engine.shop.isShopFloor(tx, ty);
 
   const drawTileBody = (tx: number, ty: number) => {
     const x0 = snapX(tx);
@@ -1136,6 +1170,21 @@ export function renderScene(
         y0,
         dw,
         dh,
+      );
+      return;
+    }
+    if (isShopWood(tx, ty)) {
+      drawShopWoodTile(
+        ctx,
+        engine.shop,
+        images.floorWood!,
+        tx,
+        ty,
+        x0,
+        y0,
+        dw,
+        dh,
+        drawTileCell,
       );
       return;
     }
@@ -1295,10 +1344,11 @@ export function renderScene(
         drawTileBody(tx, ty);
       }
     }
-    // Pass 2a: ALL floor (dirt) decorative borders.
+    // Pass 2a: ALL floor (dirt) decorative borders (skip shop wood tiles).
     for (let ty = 0; ty < h; ty++) {
       for (let tx = 0; tx < w; tx++) {
-        if (!solid[tx + ty * w] || isBedrock(tx, ty)) continue;
+        if (!solid[tx + ty * w] || isBedrock(tx, ty) || isShopWood(tx, ty))
+          continue;
         drawTileBorders(tx, ty, false, true);
       }
     }
@@ -1325,6 +1375,9 @@ export function renderScene(
     }
     ctx.restore();
   }
+  drawShopDecorations(ctx, engine.shop, images, snapX, snapY, drawTileCell);
+  drawShopkeepers(ctx, engine.shop, images);
+  drawShopStock(ctx, engine.shop, images);
 
   drawRopes(ctx, images.player, engine, a);
   drawSmoke(ctx, images.blood, engine, a);
@@ -1408,6 +1461,7 @@ export function renderScene(
         engine.isHeldItemToolEnabled
           ? engine.getHeldItemToolVisualSize(p, held, defaultSize)
           : defaultSize,
+        engine.getHeldSpriteCorrectionX(p, held),
       );
     }
   }
@@ -1433,6 +1487,17 @@ export function renderScene(
   // any tile overlapped by a player's sprite box (or whip box) redraws on top.
   if (images.floor.naturalWidth > 0) {
     const occluded = new Set<number>();
+    const addOccludedTiles = (x0: number, y0: number, x1: number, y1: number) => {
+      const tx0 = Math.max(0, Math.floor(x0 / TILE));
+      const tx1 = Math.min(w - 1, Math.floor((x1 - 1e-4) / TILE));
+      const ty0 = Math.max(0, Math.floor(y0 / TILE));
+      const ty1 = Math.min(h - 1, Math.floor((y1 - 1e-4) / TILE));
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) {
+          if (solid[tx + ty * w]) occluded.add(tx + ty * w);
+        }
+      }
+    };
     for (const p of engine.players) {
       const px = ix(p.x, p.prevX, a) + p.w / 2;
       const py = ix(p.y, p.prevY, a);
@@ -1448,15 +1513,30 @@ export function renderScene(
         y0 = Math.min(y0, whip.y);
         y1 = Math.max(y1, whip.y + whip.h);
       }
-      const tx0 = Math.max(0, Math.floor(x0 / TILE));
-      const tx1 = Math.min(w - 1, Math.floor((x1 - 1e-4) / TILE));
-      const ty0 = Math.max(0, Math.floor(y0 / TILE));
-      const ty1 = Math.min(h - 1, Math.floor((y1 - 1e-4) / TILE));
-      for (let ty = ty0; ty <= ty1; ty++) {
-        for (let tx = tx0; tx <= tx1; tx++) {
-          if (solid[tx + ty * w]) occluded.add(tx + ty * w);
-        }
-      }
+      addOccludedTiles(x0, y0, x1, y1);
+    }
+    // Shotguns always render behind terrain: occlude tiles under each
+    // shotgun sprite box, whether lying in the world or held by a player.
+    const shotgunMetric = CONFIG.itemMetrics.shotgun;
+    const shotgunDefaultSize = shotgunMetric.spriteTiles * TILE;
+    for (const prop of engine.props) {
+      if (prop.kind !== "shotgun" || !prop.alive) continue;
+      const carrier = engine.players.find((pl) => pl.held === prop);
+      const drawSize = carrier
+        ? engine.isHeldItemToolEnabled
+          ? engine.getHeldItemToolVisualSize(carrier, prop, shotgunDefaultSize)
+          : shotgunDefaultSize
+        : shotgunDefaultSize;
+      const px = ix(prop.x, prop.prevX, a);
+      const py = ix(prop.y, prop.prevY, a);
+      const cx = px + prop.w / 2;
+      const cy = py - prop.h / 2 + shotgunMetric.centerOffsetY * TILE;
+      addOccludedTiles(
+        cx - drawSize / 2,
+        cy - drawSize / 2,
+        cx + drawSize / 2,
+        cy + drawSize / 2,
+      );
     }
     const occludedBedrockBorders = new Set<number>();
     for (const index of occluded) {
@@ -1495,7 +1575,8 @@ export function renderScene(
     for (const index of occluded) {
       const tx = index % w;
       const ty = Math.floor(index / w);
-      if (!isBedrock(tx, ty)) drawTileBorders(tx, ty, false, false);
+      if (!isBedrock(tx, ty) && !isShopWood(tx, ty))
+        drawTileBorders(tx, ty, false, false);
     }
     for (const index of foregroundFloorTops) drawTopLip(index, false);
     for (const index of occludedBedrockBorders) {
@@ -1526,11 +1607,18 @@ export function renderScene(
       );
     }
   }
-  if (images.fxBig && images.fxBig.naturalWidth > 0 && engine.shotgunFlashes.length > 0) {
+  if (
+    images.fxBig &&
+    images.fxBig.naturalWidth > 0 &&
+    engine.shotgunFlashes.length > 0
+  ) {
     const mf = CONFIG.shotgun.muzzleFlash;
     const size = mf.sizeTiles * TILE;
     for (const flash of engine.shotgunFlashes) {
-      const idx = Math.min(mf.cells.length - 1, Math.floor(flash.ageFrames / mf.intervalFrames));
+      const idx = Math.min(
+        mf.cells.length - 1,
+        Math.floor(flash.ageFrames / mf.intervalFrames),
+      );
       const cell = mf.cells[idx];
       ctx.save();
       ctx.translate(flash.x, flash.y);
@@ -1555,7 +1643,8 @@ export function renderScene(
     ctx.save();
     for (const puff of engine.shotgunSmoke) {
       const t = puff.ageFrames / puff.maxLifeFrames;
-      const size = (sm.sizeStartTiles + (sm.sizeEndTiles - sm.sizeStartTiles) * t) * TILE;
+      const size =
+        (sm.sizeStartTiles + (sm.sizeEndTiles - sm.sizeStartTiles) * t) * TILE;
       ctx.globalAlpha = sm.opacity * Math.max(0, 1 - t);
       ctx.drawImage(
         images.blood,
@@ -1598,6 +1687,19 @@ export function renderScene(
   }
   engine.drawDebugFlightTrace(ctx);
   engine.drawDebugGrid(ctx);
+  drawShopDialogue(
+    ctx,
+    engine.shop,
+    images,
+    ox,
+    oy,
+    viewScreenW,
+    viewScreenH,
+    camX,
+    camY,
+    scale,
+    dpr,
+  );
   ctx.restore();
   engine.drawHeldItemToolOverlay(ctx);
   if (engine.impactDebug.enabled) {

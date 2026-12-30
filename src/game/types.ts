@@ -6,7 +6,7 @@ export const PLAYER_H = CONFIG.player.heightTiles * TILE;
 
 export type WhipPhase = 'none' | 'back' | 'forward';
 export type ActorKind = 'player' | 'dummy' | 'npc';
-export type PropKind = 'pot' | 'crate' | 'rock' | 'bomb' | 'shotgun';
+export type PropKind = Exclude<keyof typeof CONFIG.itemMetrics, 'caveman'> | 'bomb';
 export type CrateLootKind = 'bombBag' | 'ropePile' | 'bombBox';
 export type SoundEvent =
   | 'whip'
@@ -34,7 +34,9 @@ export type SoundEvent =
   | 'ropeGrab'
   | 'ropeThrow'
   | 'ropeAttach'
-  | 'bodyHit';
+  | 'bodyHit'
+  | 'shopEnter'
+  | 'shopExit';
 
 export interface Rect {
   x: number;
@@ -45,10 +47,12 @@ export interface Rect {
 
 interface MovementAttribution {
   ownerId: number | null; // transient, including while carried
+  lastOwnerId?: number | null; // last credited movement, retained at rest
 }
 
 interface ActorMotion extends MovementAttribution {
   blastMotion?: 'playerStart' | 'flight'; // cleared on rest or another launch
+  pelletIgnoreFrames?: number; // dead body ignores shotgun pellets during this window (pass through)
 }
 
 // Projectiles use the same bottom-left coordinates as props, but cannot
@@ -95,11 +99,12 @@ export interface PlayerState extends ActorMotion {
   lookUpT: number; // seconds since look-up started (tilt once, then hold)
   hanging: boolean;
   crawlOff: { dir: 1 | -1; frame: number; tx: number; ty: number; yTarget: number } | null;
+  ledgeFall?: boolean; // Passenger released by crawl-off, until first landing or interruption.
   onRope: number | null;
   ropeCount: number;
   bombCount: number; // lit-bomb inventory; K spends one per spawned bomb
   floorJumpFrames: number;
-  ropeJumping: boolean;
+  ropeJumping: boolean; // Block all ropes until the first descending step.
   fallDistance: number; // pixels descended since the last support or grab
   hangDir: 1 | -1; // direction of the wall being held
   noGrabT: number; // re-grab suppression after S+Space drop or whip-off ledge
@@ -122,6 +127,7 @@ export interface PlayerState extends ActorMotion {
   walkOff: boolean; // true while falling from walking off a ledge (enables hold + coyote)
   jumpBufferFrames: number; // remaining buffered frames for a held jump press
   shotgunCd?: number; // remaining cooldown frames before next shotgun shot
+  shotgunReloadT?: number; // frames until the reload sound plays after a shot
   recoilLockFrames?: number; // frames during which held movement cannot cancel recoil
   recoilActive?: boolean; // grounded recoil slide using CONFIG.shotgun.recoilFriction
   recoilSkipMove?: boolean; // press-frame skip on grounded standing recoil so slide totals 1.24 tiles
@@ -169,7 +175,7 @@ export interface PropState extends MovementAttribution {
   fuseT?: number; // remaining lit-bomb fuse time in seconds
   rotation?: number; // visual bomb rotation in canvas radians
   facing?: 1 | -1; // shotgun facing direction
-  crateContents?: CrateLootKind; // rolled once when the crate spawns
+  crateContents?: CrateLootKind; // shared container loot, rolled once at spawn
   crateHp?: number; // hp is the actor discriminator. Zero marks the final visible frame.
 }
 
@@ -251,11 +257,15 @@ export interface PickupPopup {
 
 export type Movable = PlayerState | EnemyState | PropState;
 
+export function itemProfile(kind: PropKind) {
+  return kind === 'bomb' ? CONFIG.bomb : CONFIG.objectPhysics[kind];
+}
+
 // The co-op dummy and player share the same material and impact profile.
 export function projectileProfile(body: Movable) {
   if (body.kind === 'caveman' && !body.alive && !body.blastMotion) return CONFIG.objectPhysics.corpse;
   const kind = body.kind === 'npc' || body.kind === 'player' ? 'dummy' : body.kind;
-  return kind === 'bomb' ? CONFIG.bomb : CONFIG.objectPhysics[kind];
+  return kind === 'dummy' || kind === 'caveman' ? CONFIG.objectPhysics[kind] : itemProfile(kind);
 }
 
 export function isImpactBody(entity: Movable): entity is PlayerState | EnemyState {

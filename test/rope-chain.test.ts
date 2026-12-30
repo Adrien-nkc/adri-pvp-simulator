@@ -71,8 +71,13 @@ function climbDirection(eng: Engine, key: 'KeyW' | 'KeyS', maxFrames: number) {
   for (let f = 1; f <= maxFrames; f++) {
     const prevY = p.y;
     eng.update(DT);
-    if (p.onRope == null) detached = true;
-    else seenRopes.add(p.onRope);
+    // Record the first release, so a premature drop at a joint fails the
+    // exact endpoint check even if the player falls past the bottom later.
+    if (p.onRope == null) {
+      detached = true;
+      break;
+    }
+    seenRopes.add(p.onRope);
     if (f > 5 && Math.abs(p.y - prevY) > 1e-4 && f < maxFrames) {
       // Track speed only before hitting the very end of the chain.
       if (p.vy !== 0) minAbsVyAfterRamp = Math.min(minAbsVyAfterRamp, Math.abs(p.vy));
@@ -100,11 +105,15 @@ function climbDirection(eng: Engine, key: 'KeyW' | 'KeyS', maxFrames: number) {
   check('UP stops cleanly at chain top (vy=0)', up.vy === 0, `vy=${up.vy}`);
 
   const down = climbDirection(eng, 'KeyS', 220);
-  check('DOWN climbs straight to true chain bottom',
-    !down.detached && Math.abs(down.y - bot.bottom) < 1e-4,
-    `y=${down.y / TILE} expected=${bot.bottom / TILE}`);
-  check('DOWN switches onRope back to bottom rope', down.onRope === bot.id, `onRope=${down.onRope}`);
-  check('DOWN stops cleanly at chain bottom (vy=0)', down.vy === 0 && p.onRope === bot.id, `vy=${down.vy}`);
+  // The old feet-at-tip check dropped the player one hitbox height early.
+  check('DOWN releases when the player top reaches the true chain bottom',
+    down.detached && Math.abs(down.y - p.h - bot.bottom) < 1e-4,
+    `top=${(down.y - p.h) / TILE} expected=${bot.bottom / TILE}`);
+  check('DOWN switches back to bottom rope before release', down.seenRopes.has(bot.id));
+  check('DOWN releases cleanly at chain bottom (vy=0)', down.vy === 0 && p.onRope === null, `vy=${down.vy}`);
+  eng.update(DT);
+  check('gravity resumes without input after leaving the chain',
+    p.onRope === null && Math.abs(p.y - p.h - bot.bottom - .01 * TILE) < 1e-4);
 }
 
 // --- 2. Two exactly touching ropes (UP and DOWN) ---
@@ -113,7 +122,7 @@ function climbDirection(eng: Engine, key: 'KeyW' | 'KeyS', maxFrames: number) {
   const eng = makeRoom();
   const top = addRope(eng, 200, 30, 10, 5);    // rows 10..15
   const bot = addRope(eng, 201, 30, 15, 5);    // rows 15..20 (touches at 15)
-  attach(eng, bot, 19);
+  const p = attach(eng, bot, 19);
   const up = climbDirection(eng, 'KeyW', 180);
   check('UP crosses exact touching joint to chain top',
     !up.detached && Math.abs(up.y - (top.top + SEG)) < 1e-4 && up.onRope === top.id,
@@ -121,8 +130,8 @@ function climbDirection(eng: Engine, key: 'KeyW' | 'KeyS', maxFrames: number) {
 
   const down = climbDirection(eng, 'KeyS', 180);
   check('DOWN crosses exact touching joint to chain bottom',
-    !down.detached && Math.abs(down.y - bot.bottom) < 1e-4 && down.onRope === bot.id,
-    `y=${down.y / TILE} expected=${bot.bottom / TILE} onRope=${down.onRope}`);
+    down.detached && Math.abs(down.y - p.h - bot.bottom) < 1e-4 && down.onRope === null && down.seenRopes.has(bot.id),
+    `top=${(down.y - p.h) / TILE} expected=${bot.bottom / TILE} onRope=${down.onRope}`);
 }
 
 // --- 3. Three-rope chain added out of order (bottom, top, middle) ---
@@ -132,7 +141,7 @@ function climbDirection(eng: Engine, key: 'KeyW' | 'KeyS', maxFrames: number) {
   const bot = addRope(eng, 300, 30, 20, 4);    // rows 20..24
   const top = addRope(eng, 301, 30, 8, 6);     // rows 8..14
   const mid = addRope(eng, 302, 30, 14, 6);    // rows 14..20 (bridges top & bot)
-  attach(eng, bot, 23);
+  const p = attach(eng, bot, 23);
   const up = climbDirection(eng, 'KeyW', 300);
   check('UP crosses all 3 ropes to true top',
     !up.detached && Math.abs(up.y - (top.top + SEG)) < 1e-4,
@@ -143,8 +152,8 @@ function climbDirection(eng: Engine, key: 'KeyW' | 'KeyS', maxFrames: number) {
 
   const down = climbDirection(eng, 'KeyS', 300);
   check('DOWN crosses all 3 ropes to true bottom',
-    !down.detached && Math.abs(down.y - bot.bottom) < 1e-4,
-    `y=${down.y / TILE} expected=${bot.bottom / TILE}`);
+    down.detached && Math.abs(down.y - p.h - bot.bottom) < 1e-4 && down.onRope === null,
+    `top=${(down.y - p.h) / TILE} expected=${bot.bottom / TILE}`);
   check('DOWN visited all 3 rope IDs',
     down.seenRopes.has(top.id) && down.seenRopes.has(mid.id) && down.seenRopes.has(bot.id),
     `seen=${[...down.seenRopes].join(',')}`);

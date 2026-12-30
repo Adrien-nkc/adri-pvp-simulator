@@ -21,6 +21,8 @@ export type ObjectImpact = typeof standardImpact & {
 // per grounded frame. Restitution applies to the normal component only.
 // The old 0.3 tiles/sec per tick equals 0.005 tiles/frame per tick.
 const itemMotion = {
+  gravityScale: 1,
+  inclusiveFloorCutoff: false,
   wallElasticity: 0.5,
   floorElasticity: 0.5,
   ceilingElasticity: 0,
@@ -44,9 +46,72 @@ const projectileMotion = {
   ceilingElasticity: 0.5,
 };
 
-const looseMotion = { airDragTilesPerSec2: 20 };
 const rockFriction = 0.04; // PHYSICS_TEST_LOG.md:40-42
 const actorCenterAboveFeetTiles = 0.55; // standing origin, independent of the collision box
+
+type ItemResponse = 'durable' | 'fragile' | 'container' | 'locked' | 'special';
+
+// Artwork cells on the existing rubble sheet. Sizes are sprite dimensions
+// in tiles; the terrain box is independent of the transparent sprite margins.
+const debrisMaterials = {
+  ceramic: { count: 4, size: [.25, .50], box: .18, cells: [[4, 0], [6, 1]] },
+  bone: { count: 3, size: [.30, .60], box: .20, cells: [[5, 0], [6, 0], [5, 3]] },
+} as const;
+
+// Provisional item-to-item tuning, in tiles/frame. The lab script lists test
+// inputs, not individual outcomes. Keep actor damage and body hits separate.
+const contactLimits = { minX: .10, minY: .10, relativeX: .10, relativeY: .10 };
+// Measured for a thrown body pushing loose items. Reusing the impulse for
+// item chains is provisional, and independently tunable on either end.
+const bodyPush = { scaleX: .8, up: .10, beforeLandingOnly: false, protectOverlap: true };
+function worldContact(response: ItemResponse, options: {
+  debris?: keyof typeof debrisMaterials;
+  loose?: Partial<typeof contactLimits>;
+  thrown?: Partial<typeof contactLimits>;
+  incomingScale?: number;
+  scaleX?: number;
+  up?: number;
+  bodyPush?: Partial<typeof bodyPush>;
+  whipImpulse?: number;
+  acceptsPellets?: boolean;
+} = {}) {
+  const loose = { ...contactLimits, ...options.loose };
+  return {
+    response, debris: options.debris, loose, thrown: { ...loose, ...options.thrown },
+    incomingScale: options.incomingScale ?? 1,
+    scaleX: options.scaleX ?? .8, up: options.up ?? .10,
+    bodyPush: { ...bodyPush, ...options.bodyPush },
+    whipImpulse: options.whipImpulse,
+    acceptsPellets: options.acceptsPellets ?? true,
+  };
+}
+
+// Carryables share terrain response but have independent, editable profiles.
+function carryableMotion(weight: number, response: ItemResponse = 'durable',
+  options?: Parameters<typeof worldContact>[1]) {
+  return {
+    ...projectileMotion, weight, friction: 0.04, elasticity: 1,
+    breakOnImpact: response === 'fragile',
+    world: worldContact(response, options),
+    impact: { ...standardImpact },
+  };
+}
+
+// Full collision dimensions in tiles. The sprite and its attachment use the
+// item origin, with the hitbox centred horizontally and offset vertically (+Y up).
+function itemMetric(
+  width: number, height: number, centerOffsetY: number,
+  holdX: number, holdY: number, holdYCrouch: number,
+  spriteTiles: number, cell: readonly [number, number],
+) {
+  return { halfW: width / 2, halfH: height / 2, centerOffsetY,
+    holdX, holdY, holdYCrouch, spriteTiles, cell };
+}
+
+const potItem = { cell: [3, 1] as const, opaqueH: 72, bottomPadPx: 28 };
+const crateItem = { cell: [2, 0] as const, opaqueH: 88, bottomPadPx: 18 };
+const rockItem = { cell: [0, 1] as const, opaqueH: 38, bottomPadPx: 46 };
+const shotgunItem = { cell: [0, 3] as const };
 
 // Retain the game's small, capped hop and slide for thrown bodies (estimates).
 const bodyMotion = {
@@ -85,7 +150,8 @@ export const CONFIG = {
   lookPanTime: 0.2, // sec for the full ease-in pan (50% faster than 0.3s)
 
   // Test room, bigger than the view so camera edges can be tested.
-  levelTilesX: 64,
+  // Expanded by 10 tiles on the right (64 -> 74) for the Phase 1 shop room so x=0..62 is unchanged.
+  levelTilesX: 74,
   levelTilesY: 34,
   groundTopRow: 32, // ground is only 2 rows thick (rows 32-33)
 
@@ -187,13 +253,11 @@ export const CONFIG = {
   itemsCellPx: 128,
   // Uncropped 128x128 cell coords + opaque height & bottom transparent margin
   // so every prop renders uncropped and flush on the floor.
-  potItem: { cell: [3, 1] as const, opaqueH: 72, bottomPadPx: 28 },
-  crateItem: { cell: [2, 0] as const, opaqueH: 88, bottomPadPx: 18 },
-  rockItem: { cell: [0, 1] as const, opaqueH: 38, bottomPadPx: 46 },
-  shotgunItem: { cell: [0, 3] as const }, // ENT_TYPE_ITEM_SHOTGUN in items.png (entities.json:25526-25528)
+  potItem, crateItem, rockItem, shotgunItem,
   // Shotgun rules (tiles, frames at 60 Hz, +y up). Unmeasured effect timings are marked as guesses.
   shotgun: {
     cooldownFrames: 50,
+    reloadSoundFrames: 23, // pick_up_shotgun.wav is ~0.38 s; reload sound starts cooldownFrames - this, ends with the cooldown
     pelletDelayFrames: 2, // pellets appear on frame 2 (press = frame 0)
     pelletCount: 6,
     pelletSpawnFwdTiles: 0.65, // from player center
@@ -210,6 +274,7 @@ export const CONFIG = {
     damagePlayer: 4, // per shot (not per pellet)
     damageCaveman: 3,
     stunPlayerFrames: 120,
+    pelletBodyIgnoreFrames: 15, // dead body ignores pellets for ~15 frames after a hit (pass through)
     knockbackVx: 0.1,
     knockbackVy: 0.1,
     recoilVx: 0.2,
@@ -242,7 +307,6 @@ export const CONFIG = {
   // Shotgun, Mattock, Teleporter, Crossbow, Freeze Ray, Cape, Powerpack, Jetpack, Plasma Cannon.
   crate: {
     hp: 1,
-    whipImpulse: 0.1,
     // Horizontal measured for stunned players. Vertical and either-axis
     // eligibility are provisional. Crates have no stun timer.
     bodyImpact: { minX: 0.1, minY: 0.1, scaleX: 0.8, up: 0.1 },
@@ -301,9 +365,12 @@ export const CONFIG = {
       sizeTiles: 0.75,
     },
   },
+  // Stun/carry birds: 12 frames in the sheet's second-to-last row (row 14
+  // counting from 1), looped above the head. Speed and height are guesses.
   stunBirdsRow: 13,
   stunBirdsFrames: 12,
-  stunBirdsFps: 12,
+  stunBirdsFps: 12, // guess: bird cycle speed
+  stunBirdsHeightFactor: 0.75, // guess: bird band sits this fraction of bird width above the hitbox top
   blood: {
     sheetUrl: "/textures/items/fx_small.png",
     cellPx: 128,
@@ -388,6 +455,7 @@ export const CONFIG = {
       "/sounds/shotgun_snap02.wav",
     ],
     pickupSting: "/sounds/item_get_sting.wav",
+    shopEnter: "/sounds/store/shop_enter.wav",
     dropItem: "/sounds/imp_drop.wav",
     ropeGrab: "/sounds/climb_ladder07.wav",
     ropeThrow: [
@@ -428,6 +496,7 @@ export const CONFIG = {
     crouchHeightTiles: 0.5, // estimate
     walkSpeed: 4.35, // tiles/sec (estimate)
     runSpeed: 8.7, // tiles/sec (estimate)
+    airAccelTilesPerFrame: 0.032, // measured horizontal air accel per frame toward walk (0.0725) or run (0.145)
     crawlSpeed: 2, // tiles/sec
     walkAnimFps: 12, // walk cycle frames 2-9
     // Official ENT_TYPE_CHAR look-up (animation key 29): 4 frames, interval 2
@@ -462,19 +531,22 @@ export const CONFIG = {
     spriteBoxTiles: 1.25, // 1.25 x 1.25 sprite centered on player center (0.55 above feet)
     holdFrame: 43, // official "Hold" pose — char_cyan.png 'holding' tile (row 2, col 11); entities.json key 1
     heldStillFrame: 151, // still "hands up" pose while carried (row 9, col 7)
+    carriedStunFrame: 33, // carried + stunned/dead pose (row 3, col 2 counting from 1)
   },
 
   rope: {
     startingCount: 99, // TEST: unlimited-ish rope inventory
-    grabRangeTiles: 0.5,
+    grabRangeTiles: 0.45, // estimate (measured between 0.38 and 0.61 tiles from rope center)
     topGrabAboveCenterTiles: 0.5,
     floorJumpBlockedFrames: 6, // Includes the press frame.
+    jumpVelocityTilesPerFrame: 0.18, // Measured rope jump-off vy (tiles/frame)
     // Launch is sampled before gravity. Use the player's logical center.
     launchUp: 0.34,
     centerAboveFeet: actorCenterAboveFeetTiles,
     maxSegments: 7,
     firstSegmentDelay: 1,
     segmentInterval: 4,
+    climbUpSpeed: 0.0725, // Measured climbing speed up (tiles/frame)
     climbStart: 0.032,
     climbAcceleration: 0.017,
     climbMax: 0.0725,
@@ -504,60 +576,24 @@ export const CONFIG = {
   // Player center origin is actorCenterAboveFeetTiles (0.55) above feet.
   // Unlisted items (bomb, dummy) keep their existing behaviour until specified.
   itemMetrics: {
-    crate: {
-      halfW: 0.4,
-      halfH: 0.4,
-      centerOffsetY: -0.04,
-      spriteTiles: 1.25,
-      holdX: 0.4,
-      holdY: -0.05,
-      holdYCrouch: -0.109,
-    },
-    pot: {
-      halfW: 0.2,
-      halfH: 0.325,
-      centerOffsetY: -0.025,
-      spriteTiles: 1.25,
-      holdX: 0.35,
-      holdY: -0.15,
-      holdYCrouch: -0.199,
-    },
-    idol: {
-      halfW: 0.23,
-      halfH: 0.39,
-      centerOffsetY: -0.05,
-      spriteTiles: 1.25,
-      holdX: 0.4,
-      holdY: -0.05,
-      holdYCrouch: -0.109,
-    },
-    skull: {
-      halfW: 0.25,
-      halfH: 0.225,
-      centerOffsetY: 0.025,
-      spriteTiles: 1.05,
-      holdX: 0.35,
-      holdY: -0.25,
-      holdYCrouch: -0.349,
-    },
-    shotgun: {
-      halfW: 0.4,
-      halfH: 0.18,
-      centerOffsetY: -0.01,
-      spriteTiles: 1.25,
-      holdX: 0.35,
-      holdY: -0.25,
-      holdYCrouch: -0.359,
-    },
-    rock: {
-      halfW: 0.16,
-      halfH: 0.14,
-      centerOffsetY: -0.02,
-      spriteTiles: 1.25,
-      holdX: 0.25,
-      holdY: -0.25,
-      holdYCrouch: -0.389,
-    },
+    // Width, height, hitbox Y, standing X/Y, crouch Y, visual size, atlas cell.
+    // New standing attachments use local entity metadata. Crouch heights for
+    // the additional kinds follow similarly sized items and remain provisional.
+    rock:        itemMetric(.32, .28,  -.020,  .25, -.25, -.389, 1.25, rockItem.cell),
+    pot:         itemMetric(.40, .65,  -.025,  .35, -.15, -.199, 1.25, potItem.cell),
+    skull:       itemMetric(.50, .45,   .025,  .35, -.25, -.349, 1.05, [15, 3]),
+    crate:       itemMetric(.80, .80,  -.040,  .40, -.05, -.109, 1.25, crateItem.cell),
+    idol:        itemMetric(.46, .78,  -.050,  .40, -.05, -.109, 1.25, [15, 1]),
+    // Use the silver figurine on the existing game sheet for the ushabti.
+    ushabti:     itemMetric(.50, .775, -.0375, .40, -.05, -.109, 1.25, [12, 10]),
+    key:         itemMetric(.60, .34,   0,     .30, -.25, -.349, 1,    [1, 13]),
+    chestKey:    itemMetric(.60, .34,   0,     .30, -.25, -.349, 1,    [8, 1]),
+    chest:       itemMetric(.80, .70,  -.050,  .40, -.05, -.109, 1.25, [0, 0]),
+    lockedChest: itemMetric(.70, .65,  -.125,  .40, -.05, -.109, 1.25, [9, 1]),
+    present:     itemMetric(.60, .70,  -.050,  .40, -.05, -.109, 1,    [13, 15]),
+    eggplant:    itemMetric(.36, .50,  -.050,  .35, -.15, -.199, 1,    [13, 10]),
+    die:         itemMetric(.62, .53,  -.005,  .28, -.18, -.28,  .8,   [10, 15]),
+    shotgun:     itemMetric(.80, .36,  -.010,  .35, -.25, -.359, 1.25, shotgunItem.cell),
     caveman: {
       halfW: 0.35,
       halfH: 0.425,
@@ -574,6 +610,10 @@ export const CONFIG = {
   // Legacy anchors below are still used only for unlisted items (bomb, dummy).
   carry: {
     forcedReleaseSpeed: 0.1, // Measured on falls. Shared by all stun sources by design.
+    ledgeReleaseSpeed: 0.1, // Outward tiles/frame before weight. No vertical impulse.
+    consciousDropDeceleration: 0.015, // Per frame, starting after the release step.
+    // Provisional loose-impact cutoff. Gentle placements survive, 1–2 tile drops break.
+    fragileImpactSpeed: 0.10,
     pickupFrame: 6,
     putDownFrame: 6,
     crateThrowFrame: 3,
@@ -609,6 +649,12 @@ export const CONFIG = {
   // Lit bombs use the shared thrown-object flight/collision code.
   bomb: {
     ...projectileMotion,
+    inclusiveFloorCutoff: true,
+    world: worldContact('special', {
+      acceptsPellets: false,
+      // Existing thrown-body exception. The previous upward speed was 2 tiles/sec.
+      bodyPush: { scaleX: 1, up: 2 / 60, beforeLandingOnly: true, protectOverlap: false },
+    }),
     weight: 1,
     friction: 0.015,
     elasticity: 1,
@@ -674,6 +720,15 @@ export const CONFIG = {
   },
 
   // Cosmetic only. Speeds in tiles/update, spins in radians/update at 60 Hz.
+  itemDebris: {
+    materials: debrisMaterials,
+    motion: { ...projectileMotion, weight: 1, elasticity: 1, friction: 0 },
+    // Suggested launch ranges in tiles and radians per 60 Hz step.
+    speedX: .10, up: [.10, .20], spin: .20,
+    // Provisional visual cleanup policy, independent of gameplay.
+    maxActive: 128, maxFrames: 150, slowWallSpeed: .025,
+    reboundChance: .35, shortFrames: 2, reboundFrames: 9,
+  },
   explosionEffects: {
     rubbleSheetUrl: "/textures/items/fx_rubble.png",
     rubbleCellPx: 128,
@@ -736,10 +791,8 @@ export const CONFIG = {
   bounceCutoff: 0.105, // provisional midpoint of the 0.100–0.110 interval
   objectPhysics: {
     rock: {
-      ...projectileMotion,
-      weight: 1,
+      ...carryableMotion(1),
       friction: rockFriction,
-      elasticity: 1,
       // Zero additional protection was measured for players. Preserve the enemy timer.
       impact: {
         ...standardImpact,
@@ -761,31 +814,19 @@ export const CONFIG = {
       elasticity: 0.5,
       impact: { ...standardImpact },
     },
-    // Preserve pot breakage and existing air drag.
-    // Crate uses shared projectileMotion: w 0.75, f 0.04, e 1.0 (same as idol).
-    pot: {
-      ...itemMotion,
-      weight: 1,
-      friction: 0.04,
-      elasticity: 1,
-      loose: { ...looseMotion },
-      breakOnImpact: true,
-      impact: { ...standardImpact },
-    },
-    crate: {
-      ...projectileMotion,
-      weight: 0.75,
-      friction: 0.04,
-      elasticity: 1,
-      impact: { ...standardImpact },
-    },
-    shotgun: {
-      ...projectileMotion,
-      weight: 1,
-      friction: 0.04,
-      elasticity: 1,
-      impact: { ...standardImpact },
-    },
+    pot: carryableMotion(1, 'fragile', { debris: 'ceramic' }),
+    skull: carryableMotion(1, 'fragile', { debris: 'bone' }),
+    crate: carryableMotion(0.75, 'container', { whipImpulse: .1 }),
+    idol: carryableMotion(0.75),
+    ushabti: carryableMotion(0.50),
+    key: carryableMotion(1),
+    chestKey: carryableMotion(0.75),
+    chest: carryableMotion(0.75, 'container'),
+    lockedChest: carryableMotion(0.50, 'locked'),
+    present: carryableMotion(0.75, 'container'),
+    eggplant: carryableMotion(1, 'fragile'),
+    die: carryableMotion(0.75),
+    shotgun: carryableMotion(1, 'special'),
     corpse: { ...bodyMotion, impact: { ...standardImpact } },
   },
 
@@ -812,12 +853,6 @@ export const CONFIG = {
       downVy: 4.81, // downward throw launch speed while airborne
       downForwardVx: 9.5, // horizontal launch for down throws (estimate)
       runDownForwardVx: 7.5, // down-throw launch while running (estimate)
-      // Measured transfer from a thrown body to a loose object.
-      propPushSpeedScale: 0.8,
-      propPushUpTilesPerFrame: 0.1,
-      // Direct body-to-bomb contacts retain the previous impulse.
-      bombPushSpeedScale: 1,
-      bombPushUpTilesPerSecond: 2,
       dummyRecoveryStunSeconds: 1,
     },
   },
@@ -842,6 +877,12 @@ export const CONFIG = {
   testRockTileX: 40.5,
   testShotgunTileX: 45.8, // right next to player spawn for immediate shotgun testing
   spawnRockTileX: 46.7, // overlaps the player's spawn edge for immediate pickup testing
+  // Non-weapon carryables on the existing upper test platform, left to right.
+  platformItems: {
+    row: 24, firstTileX: 28, spacing: 2,
+    // Leave the removed locked chest's slot empty to preserve other positions.
+    kinds: ['skull', 'idol', 'ushabti', 'key', 'chestKey', 'chest', null, 'present', 'eggplant', 'die'],
+  },
 
   // Whip & combat. Exact requested values are unmarked; tuning values are marked "estimate".
   whip: {
@@ -874,5 +915,103 @@ export const CONFIG = {
     ledgeFlingVx: 3.5, // tiles/sec away from wall
     ledgeFlingVy: 5.5, // tiles/sec upward hop off ledge
     ledgeFlingTime: 0.15, // sec fling horizontal impulse holds before normal air control
+  },
+
+  // Shop subsystem (Phase 1: room, tiles, backdrop, decorations, zone bounds).
+  // Every value marked "provisional" is an unmeasured design choice pending later phases.
+  shop: {
+    enabled: true, // provisional: mount one .shop room in the playground
+    template: "shop" as const, // generic.lvl:62-72 (.shop, 10x8)
+    facing: "left" as const, // provisional: mirrored so entrance opens toward the playground at x=63
+    originX: 63, // provisional: leaves x=0..62 untouched; col 72 touches bedrock col 73
+    originY: 25, // aligns template row 7 (:::::::::1) with groundTopRow (32)
+    woodSheetUrl: "/textures/store/floorstyled_wood.png", // 10x10 of 128px (floorstyled_sheet.rs:166-177)
+    woodCellPx: 128,
+    woodInteriorBgCell: [0, 8] as const, // provisional: dark interior wood rafter cell
+    woodDoorCell: [9, 0] as const, // shop_door (floorstyled_sheet.rs:174)
+    woodSignCell: [4, 8] as const, // shop_sign 2x2 wooden board (floorstyled_sheet.rs:173)
+    woodSignTiles: 2,
+    // DECORATION_SHOPSIGNICON (entities.json: 1x1 on 10x10 floorstyled_wood.png, 128px cells).
+    // Verified visually: frame 56 [6,5] is two sparkles/stars (NOT the sign board).
+    signIconCellPx: 128,
+    signIconTiles: 1,
+    signIconCells: {
+      general: [6, 8] as const, // frame 86 (sack)
+      weapon: [7, 8] as const, // frame 87 (pistol)
+      specialty: [8, 8] as const, // frame 88 (magnifying glass)
+      pets: [9, 8] as const, // frame 89 (dog head)
+      dice: [6, 9] as const, // frame 96 (die)
+      clothing: [7, 9] as const, // frame 97 (hanger)
+      hired_hand: [8, 9] as const, // frame 98 (fist)
+    },
+    // Existing shop item prices from docs/SHOP_RESEARCH.md (base + levelsCompleted * perLevel).
+    itemPrices: {
+      ropePile: { base: 2250, perLevel: 250 },
+      bombBag: { base: 2250, perLevel: 250 },
+      bombBox: { base: 2250, perLevel: 250 },
+      shotgun: { base: 13500, perLevel: 1500 },
+      present: { base: 8000, perLevel: 800 },
+    },
+    // Existing shop item sprites on public/textures/items/items.png (measured bottomPadPx).
+    itemSprites: {
+      bombBag: { cell: [0, 2] as const, spriteTiles: 1.0, bottomPadPx: 20, name: "Bomb Bag" },
+      ropePile: { cell: [0, 6] as const, spriteTiles: 1.0, bottomPadPx: 28, name: "Rope Pile" },
+      bombBox: { cell: [1, 2] as const, spriteTiles: 1.25, bottomPadPx: 22, name: "Bomb Box" },
+      shotgun: { cell: [0, 3] as const, spriteTiles: 1.25, bottomPadPx: 41, name: "Shotgun" },
+      present: { cell: [13, 15] as const, spriteTiles: 1.0, bottomPadPx: 11, name: "Present" },
+    },
+    // Provisional display offsets from the '$' shopkeeper tile toward the entrance
+    // (mirrored room with '$' at x=70 places items at x=69, 68, 67, 66; x=69 is 'S').
+    itemSlotOffsetsFromKeeper: [1, 2, 3, 4] as const,
+    woodWantedPosterCell: [6, 6] as const, // wanted_poster 2x2 (floorstyled_sheet.rs:172)
+    woodWantedPosterTiles: 2,
+    lampItemCell: [1, 10] as const, // ENT_TYPE_ITEM_LAMP in items.png (entities.json:22266-22290)
+    levelsCompleted: 0, // provisional: default for price formula in later phases
+    shopType: "general" as const, // provisional: default display type for the playground shop
+    // Idle shopkeeper sprite (visual only; no AI/movement/combat/collision).
+    // shopkeeper.png cell [0,0] is pixel-identical to monstersbasic01.png cell [0,6].
+    shopkeeperSheetUrl: "/textures/store/shopkeeper.png",
+    shopkeeperCellPx: 128,
+    shopkeeperIdleCell: [0, 0] as const,
+    shopkeeperSpriteTiles: 1.25, // ENT_TYPE_MONS_SHOPKEEPER width/height = 1.25 (entities.json)
+    shopkeeperBottomPadPx: 6, // measured opaque y_max=121 in 128px cell (127 - 121 = 6)
+    // Welcome dialogue banner & speech tail measured from non-transparent regions in hud_text.png.
+    hudTextSheetUrl: "/textures/store/hud_text.png",
+    dialogue: {
+      bannerRect: { x: 0, y: 3, w: 1021, h: 118 }, // aspect 8.65:1 parchment banner
+      bannerTopOutlineBottomPx: 13, // first parchment row below dark outline (rows 9..12)
+      tailRect: { x: 35, y: 282, w: 46, h: 62 }, // left small tail, cropped at row 62 to join flush
+      widthFraction: 0.8, // ~80% of viewport width
+      bottomMarginFraction: 0.012, // sits over bottom 2 floor rows below the shopkeeper's feet (provisional)
+      tailMinXFraction: 0.07, // keep tail off left parchment corner
+      tailMaxXFraction: 0.93, // keep tail off right parchment corner
+      durationSeconds: 4, // provisional: auto-hide after a few seconds
+      fontFamily: "FiraSans", // loaded from /fonts/FiraSans-SemiBold.ttf
+      fontSizeFractionOfHeight: 0.42, // provisional: proportional to banner height
+      textColor: "#1f160e", // provisional: dark ink on parchment
+    },
+    // Shop enter/exit audio. enterDelay/exitDelay are provisional debounces so
+    // standing in the doorway or jumping on the zone boundary cannot retrigger.
+    audio: {
+      // One random track is picked per MusicPlayer (per game/session). loopStart
+      // skips leading encoder silence; loopEnd trims the Vorbis tail so the
+      // WebAudio loop is seamless. Values measured from the decoded 48 kHz PCM.
+      tracks: [
+        { url: "/OST/90s chords store music.ogg", loopStart: 0, loopEnd: 74.1466 },
+        { url: "/OST/90s try store music.ogg", loopStart: 0, loopEnd: 100.39 },
+        { url: "/OST/JAZZ TRY store music.ogg", loopStart: 0, loopEnd: 51.7873 },
+        { url: "/OST/Relax Jazz store music.ogg", loopStart: 0.0079, loopEnd: 54.3439 },
+        { url: "/OST/SOMEDAY Tatsuro Yamashita store music.ogg", loopStart: 0, loopEnd: 18.5587 },
+        { url: "/OST/bossa nova act II store music.ogg", loopStart: 0, loopEnd: 50.5487 },
+        { url: "/OST/bossa nova tutorial store music.ogg", loopStart: 0, loopEnd: 120.7557 },
+        { url: "/OST/fruity awgo store music.ogg", loopStart: 0.042, loopEnd: 133.7179 },
+        { url: "/OST/morning weather store music.ogg", loopStart: 0, loopEnd: 134.0145 },
+        { url: "/OST/sky beat store music.ogg", loopStart: 0, loopEnd: 63.2301 },
+        { url: "/OST/the stash store music.ogg", loopStart: 0, loopEnd: 13.0565 },
+      ],
+      fadeSeconds: 1, // ~1 s fade in/out for the shop track
+      enterDelaySeconds: 0.25,
+      exitDelaySeconds: 0.25,
+    },
   },
 } as const;

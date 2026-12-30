@@ -100,7 +100,12 @@ for (const facing of [1, -1] as const) {
       tick();
       key('KeyJ', false);
       key('KeyS', false);
-      near(p.x, start);
+      // Previously frozen for six ticks. From rest S starts a crawl,
+      // then releasing it resumes full speed during the same pickup.
+      const speed = frame === 1 ? CONFIG.player.crawlSpeed : CONFIG.player.runSpeed;
+      near(p.vx, facing * speed * TILE);
+      near(p.x, start + facing * (CONFIG.player.crawlSpeed +
+        (frame - 1) * CONFIG.player.runSpeed) * TILE * FIXED_DT);
       assert.equal(p.held, frame === 6 ? item : null);
       assert.equal(item.ownerId, frame === 6 ? p.id : null);
     }

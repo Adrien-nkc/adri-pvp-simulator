@@ -29,6 +29,9 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       rubble: new Image(),
       hud: new Image(),
       corpse: new Image(),
+      floorWood: new Image(),
+      shopkeeper: new Image(),
+      hudText: new Image(),
     };
     images.player.src = SPRITE_URL;
     images.floor.src = CONFIG.floorSheetUrl;
@@ -42,6 +45,10 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     images.rubble.src = CONFIG.explosionEffects.rubbleSheetUrl;
     images.hud.src = CONFIG.hud.sheetUrl;
     images.corpse.src = '/textures/extracted/CHAR/char_colin_northward__a12.png';
+    images.floorWood.src = CONFIG.shop.woodSheetUrl;
+    images.shopkeeper.src = CONFIG.shop.shopkeeperSheetUrl;
+    images.hudText.src = CONFIG.shop.hudTextSheetUrl;
+    void document.fonts?.load(`italic 600 40px "${CONFIG.shop.dialogue.fontFamily}"`).catch(() => {});
     const sound = new SoundPlayer();
     const music = new MusicPlayer();
 
@@ -82,9 +89,15 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       // Fixed 1/60 s physics steps; real elapsed time is capped at 0.1 s.
       // Key events land between frames: presses stay pending in `pressed`
       // until the next substep, so each is handled exactly once.
-      acc = stepFixed(engine, acc, (now - last) / 1000);
+      const dtReal = Math.min((now - last) / 1000, 0.1);
+      acc = stepFixed(engine, acc, dtReal);
       last = now;
-      for (const ev of engine.drainSounds()) sound.play(ev);
+      for (const ev of engine.drainSounds()) {
+        sound.play(ev);
+        if (ev === 'shopEnter') music.enterShop();
+        else if (ev === 'shopExit') music.exitShop();
+      }
+      music.tick(dtReal);
       renderScene(ctx, engine, images, canvas.clientWidth, canvas.clientHeight, dpr, now / 1000, acc / FIXED_DT);
       raf = requestAnimationFrame(frame);
     };
@@ -100,6 +113,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       window.removeEventListener('keydown', keyDown);
       window.removeEventListener('keyup', keyUp);
       canvas.removeEventListener('pointerdown', onPointer);
+      music.dispose();
       delete (window as any).gameEngine;
     };
   }, [engine, onReset]);

@@ -49,7 +49,7 @@ function makeRecordingCtx() {
   const e = eng.enemies[0];
   // Put player far away so caveman stays patrolling.
   p.x = 5 * TILE; p.y = FLOOR_Y; p.onGround = true;
-  e.x = 30 * TILE; e.y = FLOOR_Y; e.facing = 1; e.onGround = true; e.charging = false; e.stunT = 0;
+  Object.assign(e, { x: 30 * TILE, y: FLOOR_Y, facing: 1, onGround: true, charging: false, stunT: 0 });
   const x0 = e.x;
   for (let i = 0; i < 60; i++) eng.update(DT);
   const dxTiles = (e.x - x0) / TILE;
@@ -57,7 +57,7 @@ function makeRecordingCtx() {
   check('not charging when player is behind', !e.charging);
 
   // Place right next to 2-block pillar left face (x = 42 * TILE) facing right.
-  e.x = 42 * TILE - e.w - 2; e.facing = 1; e.charging = false; e.onGround = true;
+  Object.assign(e, { x: 42 * TILE - e.w - 2, facing: 1, charging: false, onGround: true });
   for (let i = 0; i < 10; i++) eng.update(DT);
   check('patrolling caveman turns around at wall', e.facing === -1, `facing=${e.facing}`);
 }
@@ -68,7 +68,7 @@ function makeRecordingCtx() {
   const eng = new Engine();
   const p = eng.players[0];
   const e = eng.enemies[0];
-  e.x = 30 * TILE; e.y = FLOOR_Y; e.facing = 1; e.onGround = true; e.charging = false; e.stunT = 0;
+  Object.assign(e, { x: 30 * TILE, y: FLOOR_Y, facing: 1, onGround: true, charging: false, stunT: 0 });
   p.x = 34 * TILE; p.y = FLOOR_Y; p.onGround = true; // 4 tiles in front (within 6-tile sight)
   eng.update(DT);
   check('charges when player spotted within 6 tiles in front', e.charging === true);
@@ -76,7 +76,7 @@ function makeRecordingCtx() {
   check('charge speed is 4.5 tiles/sec', Math.abs(vxTiles - 4.5) < 0.05, `vx=${vxTiles.toFixed(2)}`);
 
   // Hits pillar at x = 42 * TILE -> calms down.
-  e.x = 42 * TILE - e.w - 2; e.facing = 1; e.charging = true; e.onGround = true;
+  Object.assign(e, { x: 42 * TILE - e.w - 2, facing: 1, charging: true, onGround: true });
   eng.update(DT);
   check('calms down when hitting wall while charging', e.charging === false, `charging=${e.charging}`);
 }

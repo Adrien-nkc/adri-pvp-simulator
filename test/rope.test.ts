@@ -213,32 +213,79 @@ test('floor jumps block W for frames 1–6 and allow rising or late falling grab
   }
 });
 
-for (const [hold, catchFrame, runIndex] of [[1, 10, 1], [3, 12, 1], [6, 14, 2], [12, 18, 2]]) {
-  test('rope jump with Space held ' + hold + ' frames catches on frame ' + catchFrame, () => {
-    for (const mode of ['still', 'walk', 'run']) {
+for (const dir of [-1, 1]) {
+  test('floor jump catches on frame 7 on either side ' + dir, () => {
+    const { game, p, tick } = deployed();
+    const rope = game.ropes[0];
+    // Walk across the centre so every blocked frame stays inside the .45 range.
+    place(p, rope.x / TILE - dir * .1, floor);
+    game.setKey('KeyW', true);
+    game.setKey('Space', true);
+    game.setKey(dir < 0 ? 'KeyA' : 'KeyD', true);
+    game.setKey('ShiftLeft', true);
+    for (let frame = 1; frame <= 6; frame++) {
+      tick();
+      assert.ok(p.vy < 0 && p.onRope == null);
+      assert.ok(Math.abs(p.x + p.w / 2 - rope.x) <= .45 * TILE);
+    }
+    tick();
+    assert.equal(p.onRope, rope.id);
+    near(p.x + p.w / 2, rope.x);
+  });
+}
+
+test('a rope jump can catch later in descent without landing or releasing Space', () => {
+  const { game, p, tick, press } = deployed();
+  place(p, 20.5, floor - 2);
+  press('KeyW');
+  game.setKey('Space', true);
+  tick(24);
+  assert.ok(!p.onGround && p.vy > 0 && p.onRope == null);
+  game.setKey('KeyW', true);
+  tick();
+  assert.equal(p.onRope, game.ropes[0].id);
+  near(p.vy, 0);
+});
+
+// The old lateral checks assumed instant full speed and a catch on the
+// neutral catch frame. With the existing .032 acceleration and .45 reach,
+// a descending player can spend a frame between the two grab windows.
+// Space held, neutral catch, walk catch, run catch, run destination.
+for (const [hold, catchFrame, walkFrame, runFrame, runIndex] of [
+  [1, 10, 11, 10, 1], [3, 12, 12, 12, 1], [6, 14, 14, 15, 2],
+  [12, 18, 18, 18, 2], [60, 21, 21, 22, 3],
+]) {
+  test('rope jump with Space held ' + hold + ' frames blocks every rope through ascent', () => {
+    for (const mode of ['still', 'walk', 'run']) for (const dir of [-1, 1]) {
       const { game, p, tick } = deployed();
       const first = game.ropes[0];
       for (let i = 1; i <= 3; i++) {
-        game.ropes.push({ ...first, id: first.id + i, x: first.x + i * TILE });
+        game.ropes.push({ ...first, id: first.id + i, x: first.x + dir * i * TILE });
       }
       place(p, 20.5, floor - 2);
       game.setKey('KeyW', true);
       tick();
       assert.equal(p.onRope, first.id);
-      game.setKey('KeyD', mode !== 'still');
+      game.setKey(dir < 0 ? 'KeyA' : 'KeyD', mode !== 'still');
       game.setKey('ShiftLeft', mode === 'walk');
-      for (let frame = 1; frame < catchFrame; frame++) {
+      const attach = mode === 'still' ? catchFrame : mode === 'walk' ? walkFrame : runFrame;
+      const speed = mode === 'still' ? 0 : mode === 'walk' ? .0725 : .145;
+      let dx = 0;
+      for (let frame = 1; frame < attach; frame++) {
         game.setKey('Space', frame <= hold);
         tick();
         assert.equal(p.onRope, null, mode + ' frame ' + frame);
-        assert.equal(p.vy > 0, frame === catchFrame - 1);
-        const speed = mode === 'still' ? 0 : mode === 'walk' ? .0725 : .145;
-        near((p.x + p.w / 2 - first.x) / TILE, speed * (frame - 1));
+        assert.equal(p.vy > 0, frame >= catchFrame - 1);
+        assert.ok(!p.onGround);
+        dx += dir * Math.min(speed, .032 * (frame - 1));
+        near((p.x + p.w / 2 - first.x) / TILE, dx);
       }
       tick();
       const target = game.ropes[mode === 'still' ? 0 : mode === 'walk' ? 1 : runIndex];
       assert.equal(p.onRope, target.id);
       near(p.x + p.w / 2, target.x);
+      near(p.vx, 0);
+      near(p.vy, 0);
     }
   });
 }
@@ -420,12 +467,13 @@ test('normal jumping can grab, rope jumping preserves launch and Space release c
   game.setKey('Space', true);
   tick();
   assert.equal(p.onRope, null);
-  near(p.vy / unit, -.1803);
+  // Previously used the floor launch (.1803). Preserve the separate .18 rope jump.
+  near(p.vy / unit, -.18);
   near(p.y, y);
   game.setKey('Space', false);
   tick();
   assert.equal(p.onRope, null);
-  near(p.vy / unit, -.1703 * CONFIG.player.jumpCutPerFrame);
+  near(p.vy / unit, -.17 * CONFIG.player.jumpCutPerFrame);
   tick(12);
   assert.equal(p.onRope, game.ropes[0].id);
   assert.ok(p.y < y);

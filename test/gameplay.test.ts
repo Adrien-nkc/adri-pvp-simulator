@@ -180,8 +180,11 @@ function climbTest(period = 0, hold = 0) {
   // The old six-frame rhythm assumed rising regrabs. Pin its full travel
   // and keep the speed benchmark for jumps timed to the falling window.
   const rapid = climbTest(6, 3);
-  // The updated jump profile uses .18030 per frame (formerly .18031).
-  check('six-frame taps climb the predicted distance', Math.abs(rapid / TILE - 6.437497088) < 1e-6, String(rapid));
+  // 6.437497088 assumed the .1803 floor launch for every jump. The first
+  // five movement steps travel .669332. Each .18 rope jump (press frames
+  // 7, 19, ..., 79) travels .821856 before the next descending catch.
+  const expected = .669332 + 7 * .821856;
+  check('six-frame taps climb the predicted distance', Math.abs(rapid / TILE - expected) < 1e-6, String(rapid));
   const wSpace = climbTest(17, 12);
   console.log(`  climb W-only=${wOnly.toFixed(1)}px  W+Space=${wSpace.toFixed(1)}px`);
   check('W+Space climbs noticeably faster', wSpace > wOnly * 1.15,
