@@ -7,6 +7,16 @@ const PLAYLIST = MUSIC_PLAYLIST.filter(song =>
 
 const MUSIC_VOLUME = 0.6;
 
+// Picks the shop track for this game: the shop type's vibe pool when known,
+// otherwise any OST track. One pick per MusicPlayer instance (= per game).
+export function pickShopTrack(shopType?: string) {
+  const audio = CONFIG.shop.audio;
+  const byType = audio.typeTracks as Record<string, readonly string[]>;
+  const urls = (shopType && byType[shopType]) || audio.tracks.map(t => t.url);
+  const url = urls[Math.floor(Math.random() * urls.length)];
+  return audio.tracks.find(t => t.url === url) ?? audio.tracks[0];
+}
+
 type ShopMusicState = 'idle' | 'fadeIn' | 'playing' | 'fadeOut';
 
 // Plays the extracted OST like the S2 director: songs are shuffled and each
@@ -37,11 +47,11 @@ export class MusicPlayer {
   private shopSource: AudioBufferSourceNode | null = null;
   private shopBus: GainNode | null = null;
   private shopLoading = false;
-  // One random OST track per game (per MusicPlayer instance / page load).
-  private readonly shopTrack =
-    CONFIG.shop.audio.tracks[Math.floor(Math.random() * CONFIG.shop.audio.tracks.length)];
+  // One shop-vibe OST track per game (per MusicPlayer instance / page load).
+  private readonly shopTrack: (typeof CONFIG.shop.audio.tracks)[number];
 
-  constructor() {
+  constructor(shopType?: string) {
+    this.shopTrack = pickShopTrack(shopType);
     this.audio.preload = 'auto';
     this.audio.volume = MUSIC_VOLUME;
     this.audio.muted = true;

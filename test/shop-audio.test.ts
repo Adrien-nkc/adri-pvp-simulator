@@ -5,6 +5,7 @@
 
 import { CONFIG } from '../src/game/config';
 import { Engine, FIXED_DT } from '../src/game/engine';
+import { pickShopTrack } from '../src/game/music';
 import { TILE } from '../src/game/types';
 import type { SoundEvent } from '../src/game/types';
 
@@ -177,6 +178,26 @@ console.log('8. Dummy player inside the shop does not trigger presence');
   teleport(p2, INSIDE_TX, FEET_TY);
   const evs = step(eng, 120);
   check('no shop events from dummy alone', shopEvents(evs).length === 0);
+}
+
+console.log('9. Shop track matches the shop type vibe');
+{
+  const audio = CONFIG.shop.audio;
+  const trackUrls: Set<string> = new Set(audio.tracks.map(t => t.url));
+  const types = ['general', 'clothing', 'weapon', 'specialty', 'hired_hand', 'pets', 'dice'] as const;
+  for (const type of types) {
+    const pool: readonly string[] = (audio.typeTracks as Record<string, readonly string[]>)[type];
+    check(`${type} pool exists and is non-empty`, Array.isArray(pool) && pool.length > 0);
+    check(`${type} pool urls all have loop data`, pool.every(u => trackUrls.has(u)), pool.join(','));
+    for (let i = 0; i < 8; i++) {
+      const track = pickShopTrack(type);
+      check(`${type} pick is in its pool`, pool.includes(track.url), track.url);
+    }
+  }
+  const fallback = pickShopTrack('not_a_type');
+  check('unknown type falls back to any track', trackUrls.has(fallback.url));
+  const undef = pickShopTrack(undefined);
+  check('undefined type falls back to any track', trackUrls.has(undef.url));
 }
 
 console.log(failures === 0 ? 'ALL SHOP AUDIO TESTS PASSED' : `${failures} FAILURE(S)`);

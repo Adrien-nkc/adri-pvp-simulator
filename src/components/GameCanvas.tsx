@@ -62,7 +62,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     images.dieRoll.src = CONFIG.die.rollSheetUrl;
     void document.fonts?.load(`italic 600 40px "${CONFIG.shop.dialogue.fontFamily}"`).catch(() => {});
     const sound = new SoundPlayer();
-    const music = new MusicPlayer();
+    const music = new MusicPlayer(engine.shop.rooms[0]?.shopType);
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const resize = () => {
