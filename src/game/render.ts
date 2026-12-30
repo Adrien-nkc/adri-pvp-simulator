@@ -12,9 +12,12 @@ import {
   drawShopDecorations,
   drawShopDialogue,
   drawShopkeepers,
+  drawShopPriceTags,
   drawShopStock,
+  drawShopStockItem,
   drawShopWoodTile,
 } from "./shop/render";
+import type { ShopItemId } from "./shop/types";
 import {
   TILE,
   type BloodParticle,
@@ -39,6 +42,8 @@ export interface RenderImages {
   floorWood?: HTMLImageElement;
   shopkeeper?: HTMLImageElement;
   hudText?: HTMLImageElement;
+  dieRoll?: HTMLImageElement;
+  shopEntities?: Partial<Record<ShopItemId, HTMLImageElement>>;
 }
 
 const WALK_FRAMES = 8; // frames 2-9
@@ -50,7 +55,9 @@ function frameIndex(p: PlayerState, heldByCarrier = false): number {
   // still "hands up" frame otherwise. Dead is handled by the caller before
   // frameIndex runs; recovery just falls back to heldStillFrame here.
   if (heldByCarrier) {
-    return p.stunT > 0 ? CONFIG.player.carriedStunFrame : CONFIG.player.heldStillFrame;
+    return p.stunT > 0
+      ? CONFIG.player.carriedStunFrame
+      : CONFIG.player.heldStillFrame;
   }
   // Official ENT_TYPE_CHAR key 19: whip arm cells ride the same 19-frame
   // swing counter as the lash (flat sheet indices 64-69). Frame 0 is the
@@ -192,6 +199,7 @@ function drawProp(
   alpha: number,
   visualSizePx?: number,
   correctionX = 0,
+  dieRollImg?: HTMLImageElement,
 ) {
   if (!prop.alive) return;
   const px = ix(prop.x, prop.prevX, alpha) + correctionX;
@@ -253,7 +261,30 @@ function drawProp(
     const drawSize = visualSizePx ?? metric.spriteTiles * TILE;
     const itemCx = px + prop.w / 2;
     const itemCy = py - prop.h / 2 + metric.centerOffsetY * TILE;
-    if (prop.kind === "shotgun" && prop.facing === -1) {
+    if (prop.kind === "die") {
+      const d = CONFIG.die;
+      const useRoll =
+        !!prop.dieRolling && !!dieRollImg && dieRollImg.naturalWidth > 0;
+      const img = useRoll ? dieRollImg! : itemsImg;
+      const cellPx = useRoll ? d.rollCellPx : cs;
+      const col = useRoll
+        ? Math.floor((prop.dieSpin ?? 0) / d.rollIntervalTicks) % d.rollFrames
+        : d.faceFirstCol +
+          Math.min(6, Math.max(1, Math.round(prop.dieFace ?? 6))) -
+          1;
+      const row = useRoll ? 0 : d.faceRow;
+      ctx.drawImage(
+        img,
+        col * cellPx,
+        row * cellPx,
+        cellPx,
+        cellPx,
+        itemCx - drawSize / 2,
+        itemCy - drawSize / 2,
+        drawSize,
+        drawSize,
+      );
+    } else if (prop.kind === "shotgun" && prop.facing === -1) {
       ctx.save();
       ctx.translate(itemCx, itemCy);
       ctx.scale(-1, 1);
@@ -418,10 +449,19 @@ function drawDebris(
       ix(piece.x, piece.prevX, a) + piece.w / 2,
       ix(piece.y, piece.prevY, a) - piece.h / 2,
     );
-    ctx.rotate(piece.angle - (piece.age && !piece.onGround ? (1 - a) * piece.spin : 0));
+    ctx.rotate(
+      piece.angle - (piece.age && !piece.onGround ? (1 - a) * piece.spin : 0),
+    );
     ctx.drawImage(
-      images.rubble, col * cs, row * cs, cs, cs,
-      -piece.widthPx / 2, -piece.heightPx / 2, piece.widthPx, piece.heightPx,
+      images.rubble,
+      col * cs,
+      row * cs,
+      cs,
+      cs,
+      -piece.widthPx / 2,
+      -piece.heightPx / 2,
+      piece.widthPx,
+      piece.heightPx,
     );
     ctx.restore();
   }
@@ -635,7 +675,12 @@ function drawPlayer(
       box,
       box,
     );
-  } else if (!p.alive && !thrownFlight && corpseImg && corpseImg.naturalWidth > 0) {
+  } else if (
+    !p.alive &&
+    !thrownFlight &&
+    corpseImg &&
+    corpseImg.naturalWidth > 0
+  ) {
     ctx.drawImage(
       corpseImg,
       0,
@@ -1001,6 +1046,7 @@ function drawHud(
   images: RenderImages,
   engine: Engine,
   dpr: number,
+  cw: number,
 ) {
   const p1 = engine.players[0];
   const img = images.hud;
@@ -1066,6 +1112,37 @@ function drawHud(
     rt.h * s,
     dpr,
   );
+  // Top-right per-player money counter (gold $ icon + amount).
+  const moneyStr = String(engine.shop.getPlayerState(p1.id).money);
+  const mc = hud.money;
+  const digitH = mc.textH * s;
+  let fs = digitH * 1.5;
+  ctx.font = `900 ${fs}px sans-serif`;
+  const visMeasure = ctx.measureText(moneyStr);
+  const visH =
+    (visMeasure.actualBoundingBoxAscent || fs * 0.75) +
+    (visMeasure.actualBoundingBoxDescent || fs * 0.25);
+  fs *= digitH / visH;
+  ctx.font = `900 ${fs}px sans-serif`;
+  const textWidth = ctx.measureText(moneyStr).width;
+  const textLeft = cw - ox * s - textWidth;
+  const textTop = oy + (mc.iconSize * s - digitH) / 2;
+  const dollar = hudSprite(img, hud.dollarCell);
+  if (dollar) {
+    ctx.globalAlpha = hud.iconAlpha;
+    hudIcon(
+      dollar,
+      [
+        textLeft - mc.gap * s - mc.iconSize * s,
+        oy,
+        mc.iconSize * s,
+        mc.iconSize * s,
+      ],
+      "dollar",
+    );
+    ctx.globalAlpha = 1;
+  }
+  drawHudText(ctx, moneyStr, textLeft, textTop, digitH, dpr);
   ctx.restore();
 }
 
@@ -1132,7 +1209,7 @@ export function renderScene(
   // foreground surface lip does for other entities.
   for (const prop of engine.props) {
     if (prop.kind === "bomb" && prop.alive && !heldSet.has(prop)) {
-      drawProp(ctx, images.items, prop, a);
+      drawProp(ctx, images.items, prop, a, undefined, 0, images.dieRoll);
     }
   }
 
@@ -1149,9 +1226,7 @@ export function renderScene(
   const hasBorder = images.border.naturalWidth > 0;
   const isBedrock = (tx: number, ty: number) =>
     hasBorder && isSolid(tx, ty) && isBorderTile(tx, ty);
-  const hasShopWood = !!(
-    images.floorWood && images.floorWood.naturalWidth > 0
-  );
+  const hasShopWood = !!(images.floorWood && images.floorWood.naturalWidth > 0);
   const isShopWood = (tx: number, ty: number) =>
     hasShopWood && engine.shop.isShopFloor(tx, ty);
 
@@ -1377,14 +1452,14 @@ export function renderScene(
   }
   drawShopDecorations(ctx, engine.shop, images, snapX, snapY, drawTileCell);
   drawShopkeepers(ctx, engine.shop, images);
-  drawShopStock(ctx, engine.shop, images);
 
   drawRopes(ctx, images.player, engine, a);
   drawSmoke(ctx, images.blood, engine, a);
   for (const prop of engine.props) {
     if (prop.kind !== "bomb" && !heldSet.has(prop))
-      drawProp(ctx, images.items, prop, a);
+      drawProp(ctx, images.items, prop, a, undefined, 0, images.dieRoll);
   }
+  drawShopStock(ctx, engine.shop, images, heldSet, a);
   if (images.items.naturalWidth > 0) {
     const cs = CONFIG.itemsCellPx;
     for (const item of engine.cratePickups) {
@@ -1442,6 +1517,19 @@ export function renderScene(
           ? engine.getHeldItemToolVisualSize(p, held, defaultSize)
           : defaultSize,
       );
+    } else if (held.kind === "shopItem") {
+      const spec = CONFIG.shop.itemSpecs[held.itemId];
+      const defaultSize = spec.spriteTiles * TILE;
+      drawShopStockItem(
+        ctx,
+        images,
+        held,
+        a,
+        true,
+        engine.isHeldItemToolEnabled
+          ? engine.getHeldItemToolVisualSize(p, held, defaultSize)
+          : defaultSize,
+      );
     } else if (held.kind === "bomb") {
       const defaultSize = held.h;
       drawProp(
@@ -1462,6 +1550,7 @@ export function renderScene(
           ? engine.getHeldItemToolVisualSize(p, held, defaultSize)
           : defaultSize,
         engine.getHeldSpriteCorrectionX(p, held),
+        images.dieRoll,
       );
     }
   }
@@ -1487,7 +1576,12 @@ export function renderScene(
   // any tile overlapped by a player's sprite box (or whip box) redraws on top.
   if (images.floor.naturalWidth > 0) {
     const occluded = new Set<number>();
-    const addOccludedTiles = (x0: number, y0: number, x1: number, y1: number) => {
+    const addOccludedTiles = (
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+    ) => {
       const tx0 = Math.max(0, Math.floor(x0 / TILE));
       const tx1 = Math.min(w - 1, Math.floor((x1 - 1e-4) / TILE));
       const ty0 = Math.max(0, Math.floor(y0 / TILE));
@@ -1687,6 +1781,16 @@ export function renderScene(
   }
   engine.drawDebugFlightTrace(ctx);
   engine.drawDebugGrid(ctx);
+  drawShopPriceTags(
+    ctx,
+    engine.shop,
+    heldSet,
+    a,
+    camX,
+    camY,
+    engine.viewW,
+    engine.viewH,
+  );
   drawShopDialogue(
     ctx,
     engine.shop,
@@ -1709,5 +1813,5 @@ export function renderScene(
       ...engine.props,
     ]);
   }
-  drawHud(ctx, images, engine, dpr);
+  drawHud(ctx, images, engine, dpr, cw);
 }

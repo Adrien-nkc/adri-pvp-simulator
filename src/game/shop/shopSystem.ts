@@ -1,8 +1,8 @@
-// Stateful shop room, tile-flag, zone-bound, and per-player-ID state manager.
+// Stateful shop room, tile-flag, zone-bound, stock, and per-player-ID state manager.
 // Kept strictly independent of input handling and rendering.
 import { CONFIG } from '../config';
-import { TILE } from '../types';
-import { computeShopItemPrice, rollShopStock } from './stock';
+import { TILE, type Rect } from '../types';
+import { computeShopItemPrice, rollShopStock, rollShopType } from './stock';
 import { formatShopWelcome, SHOPKEEPER_NAMES } from './strings';
 import {
   parseShopTemplate,
@@ -27,6 +27,15 @@ function insideBounds(tx: number, ty: number, b: ShopBounds): boolean {
   return tx >= b.x0 && tx <= b.x1 && ty >= b.y0 && ty <= b.y1;
 }
 
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+export type BuyAttemptResult =
+  | { status: 'no_target' }
+  | { status: 'not_enough_money' }
+  | { status: 'bought'; item: ShopStockItem; grants: { bombs: number; ropes: number } | null };
+
 export class ShopSystem {
   readonly width: number;
   readonly height: number;
@@ -45,7 +54,7 @@ export class ShopSystem {
   private readonly tileKinds: ShopTileKind[];
   private readonly roomIdByTile: Int16Array;
   private nextRoomId = 1;
-  private nextStockItemId = 1;
+  private nextStockItemId = 900000; // distinct range from engine Entity/Prop IDs
 
   constructor(levelWidth: number, levelHeight: number) {
     this.width = levelWidth;
@@ -61,7 +70,7 @@ export class ShopSystem {
     return tx >= 0 && ty >= 0 && tx < this.width && ty < this.height;
   }
 
-  registerPlayer(playerId: number, initialMoney = 0): ShopPlayerState {
+  registerPlayer(playerId: number, initialMoney = CONFIG.shop.startingMoney): ShopPlayerState {
     let state = this.playerStates.get(playerId);
     if (!state) {
       state = { money: initialMoney, angered: false };
@@ -71,7 +80,7 @@ export class ShopSystem {
   }
 
   getPlayerState(playerId: number): ShopPlayerState {
-    return this.registerPlayer(playerId, 0);
+    return this.registerPlayer(playerId, CONFIG.shop.startingMoney);
   }
 
   placeRoom(
@@ -81,7 +90,7 @@ export class ShopSystem {
     originY: number,
     facing: ShopFacing,
     rng: () => number = Math.random,
-    shopType: ShopType = CONFIG.shop.shopType,
+    shopType?: ShopType,
   ): ShopRoom {
     const id = this.nextRoomId++;
     const cells = parseShopTemplate(templateId, originX, originY, facing, rng);
@@ -113,6 +122,9 @@ export class ShopSystem {
       x1: originX + SHOP_ROOM_WIDTH - 1,
       y1: originY + SHOP_ROOM_HEIGHT - 1,
     };
+
+    const resolvedType = shopType ?? rollShopType(rng);
+
     // Draw shopkeeper name & stock after tile placement so ';' RNG consumption order is unchanged.
     const keeperMarker = markers.find(m => m.kind === 'shopkeeper');
     const shopkeeper = keeperMarker
@@ -125,25 +137,50 @@ export class ShopSystem {
       : null;
     const stock: ShopStockItem[] = [];
     if (keeperMarker) {
-      const rolled = rollShopStock(shopType, rng, CONFIG.shop.itemSlotOffsetsFromKeeper.length);
+      const rolled = rollShopStock(resolvedType, rng, CONFIG.shop.itemSlotOffsetsFromKeeper.length);
       const step = facing === 'left' ? -1 : 1;
+      const itemFacing = (facing === 'left' ? -1 : 1) as 1 | -1;
       for (let i = 0; i < rolled.length; i++) {
         const offset = CONFIG.shop.itemSlotOffsetsFromKeeper[i];
         const itemId = rolled[i];
+        const tx = keeperMarker.tx + step * offset;
+        const ty = keeperMarker.ty;
+        const spec = CONFIG.shop.itemSpecs[itemId];
+        const w = spec.halfW * 2 * TILE;
+        const h = spec.halfH * 2 * TILE;
+        const x = (tx + 0.5) * TILE - w / 2;
+        const y = (ty + 1) * TILE;
         stock.push({
+          kind: 'shopItem',
           id: this.nextStockItemId++,
+          roomId: id,
           itemId,
           price: computeShopItemPrice(itemId, CONFIG.shop.levelsCompleted),
-          tx: keeperMarker.tx + step * offset,
-          ty: keeperMarker.ty,
+          tx,
+          ty,
+          x,
+          y,
+          prevX: x,
+          prevY: y,
+          vx: 0,
+          vy: 0,
+          w,
+          h,
+          facing: itemFacing,
+          onGround: true,
+          alive: true,
+          ownerId: null,
+          lastOwnerId: null,
           isShopItem: true,
+          bought: false,
+          buyerId: null,
         });
       }
     }
     const room: ShopRoom = {
       id,
       templateId,
-      shopType,
+      shopType: resolvedType,
       facing,
       originX,
       originY,
@@ -163,6 +200,73 @@ export class ShopSystem {
     };
     this.rooms.push(room);
     return room;
+  }
+
+  allStockItems(): ShopStockItem[] {
+    if (this.rooms.length === 0) return [];
+    const items: ShopStockItem[] = [];
+    for (const room of this.rooms) {
+      for (const item of room.stock) items.push(item);
+    }
+    return items;
+  }
+
+  /**
+   * Finds the unbought shop item a player at `playerRect` inside `room` would
+   * attempt to buy: their held unbought shop item first, otherwise the closest
+   * unheld overlapping unbought item in any shop (or `room`).
+   */
+  findBuyTarget(
+    playerRect: Rect,
+    held: { kind?: string; alive?: boolean; bought?: boolean } | null,
+    isHeldFn: (item: ShopStockItem) => boolean,
+  ): ShopStockItem | null {
+    if (held && held.kind === 'shopItem') {
+      const stockHeld = held as ShopStockItem;
+      if (stockHeld.alive && !stockHeld.bought) return stockHeld;
+      return null;
+    }
+    const pcx = playerRect.x + playerRect.w / 2;
+    const pcy = playerRect.y + playerRect.h / 2;
+    let best: ShopStockItem | null = null;
+    let bestDist = Infinity;
+    for (const room of this.rooms) {
+      for (const item of room.stock) {
+        if (!item.alive || item.bought || isHeldFn(item)) continue;
+        const box: Rect = { x: item.x, y: item.y - item.h, w: item.w, h: item.h };
+        if (!rectsOverlap(playerRect, box)) continue;
+        const ecx = item.x + item.w / 2;
+        const ecy = item.y - item.h / 2;
+        const d = (ecx - pcx) ** 2 + (ecy - pcy) ** 2;
+        if (d < bestDist) {
+          bestDist = d;
+          best = item;
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Executes a single purchase attempt for `playerId`. Caller must already have
+   * verified the player is inside the shop.
+   */
+  tryBuyItem(playerId: number, target: ShopStockItem | null): BuyAttemptResult {
+    if (!target || !target.alive || target.bought) return { status: 'no_target' };
+    const state = this.getPlayerState(playerId);
+    if (state.money < target.price) return { status: 'not_enough_money' };
+
+    state.money -= target.price;
+    target.bought = true;
+    target.buyerId = playerId;
+    target.ownerId = playerId;
+
+    const grants = CONFIG.shop.itemSpecs[target.itemId].grants;
+    if (grants) {
+      target.alive = false;
+      return { status: 'bought', item: target, grants: { bombs: grants.bombs, ropes: grants.ropes } };
+    }
+    return { status: 'bought', item: target, grants: null };
   }
 
   onEnterShop(wx: number, wy: number) {

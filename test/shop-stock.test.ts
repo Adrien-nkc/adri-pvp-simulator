@@ -1,5 +1,5 @@
-// Tests for shop stock pools, weights, repeat rates, prices, missing-item audit,
-// and DECORATION_SHOPSIGNICON rendering on the wooden shop sign board.
+// Tests for shop type weights, full measured pools, repeat rates, prices,
+// sign icons, and world/held item + price tag rendering across all 35 item types.
 // Run: npx rolldown test/shop-stock.test.ts --platform node -o test/.build/shop-stock.test.mjs && node test/.build/shop-stock.test.mjs
 
 import { CONFIG } from '../src/game/config';
@@ -8,13 +8,16 @@ import { renderScene, type RenderImages } from '../src/game/render';
 import { ShopSystem } from '../src/game/shop/shopSystem';
 import {
   computeShopItemPrice,
+  PET_SHOP_MOUNTS,
+  PET_SHOP_PETS,
   rollShopStock,
-  SHOP_MISSING_ITEMS_BY_TYPE,
+  rollShopType,
+  SHOP_ITEMS_WITHOUT_GAMEPLAY,
   SHOP_POOL_WEIGHTS,
   SHOP_REPEAT_CHANCE,
-  type ShopItemId,
+  SHOP_TYPES,
 } from '../src/game/shop/stock';
-import type { ShopType } from '../src/game/shop/types';
+import type { ShopItemId, ShopType } from '../src/game/shop/types';
 import { TILE } from '../src/game/types';
 
 let failures = 0;
@@ -34,42 +37,76 @@ function seeded(seed: number): () => number {
   };
 }
 
-const VALID_ITEMS = new Set<ShopItemId>(['bombBag', 'ropePile', 'bombBox', 'shotgun', 'present']);
-const ALL_TYPES: ShopType[] = ['general', 'clothing', 'weapon', 'specialty', 'pets', 'hired_hand', 'dice'];
+const ALL_ITEM_IDS = Object.keys(CONFIG.shop.itemSpecs) as ShopItemId[];
 
-console.log('1. Pools, existing-only enforcement, and prices');
+console.log('1. Shop type weights & spawnChance config');
 {
-  for (const t of ALL_TYPES) {
-    const pool = SHOP_POOL_WEIGHTS[t];
+  const w = CONFIG.shop.typeWeights;
+  check(
+    'typeWeights match spec (40,32,30,29,29,29,18)',
+    w.hired_hand === 40 &&
+      w.clothing === 32 &&
+      w.weapon === 30 &&
+      w.general === 29 &&
+      w.specialty === 29 &&
+      w.dice === 29 &&
+      w.pets === 18,
+  );
+  check('spawnChance defaults to 1', CONFIG.shop.spawnChance === 1);
+
+  const trials = 10000;
+  const counts: Record<ShopType, number> = {
+    hired_hand: 0,
+    clothing: 0,
+    weapon: 0,
+    general: 0,
+    specialty: 0,
+    dice: 0,
+    pets: 0,
+  };
+  const rng = seeded(0x717e01);
+  for (let i = 0; i < trials; i++) counts[rollShopType(rng)]++;
+  const totalWeight = Object.values(w).reduce((a, b) => a + b, 0);
+  for (const t of SHOP_TYPES) {
+    const expected = w[t] / totalWeight;
+    const got = counts[t] / trials;
     check(
-      `${t} pool contains only existing items`,
-      pool.every(e => VALID_ITEMS.has(e.itemId)),
+      `shopType ${t} frequency ~${(expected * 100).toFixed(1)}%`,
+      Math.abs(got - expected) < 0.015,
+      `got=${(got * 100).toFixed(2)}%`,
     );
   }
+}
+
+console.log('2. Full measured pools & prices');
+{
+  check('general has 7 items', SHOP_POOL_WEIGHTS.general.length === 7);
+  check('clothing has 8 items', SHOP_POOL_WEIGHTS.clothing.length === 8);
+  check('weapon has 12 items', SHOP_POOL_WEIGHTS.weapon.length === 12);
+  check('specialty has 14 items', SHOP_POOL_WEIGHTS.specialty.length === 14);
+  check('dice has 25 Overlunky items', SHOP_POOL_WEIGHTS.dice.length === 25);
+  check('all 35 itemIds have specs and prices', ALL_ITEM_IDS.length === 35);
+  check('non-gameplay items catalogued (31)', SHOP_ITEMS_WITHOUT_GAMEPLAY.length === 31);
+
   const clothingPresent = SHOP_POOL_WEIGHTS.clothing.find(e => e.itemId === 'present');
-  const clothingRope = SHOP_POOL_WEIGHTS.clothing.find(e => e.itemId === 'ropePile');
+  const clothingCape = SHOP_POOL_WEIGHTS.clothing.find(e => e.itemId === 'cape');
   check(
     'clothing present weight is 0.25 vs 1 for others',
-    clothingPresent?.weight === 0.25 && clothingRope?.weight === 1,
+    clothingPresent?.weight === 0.25 && clothingCape?.weight === 1,
   );
   check(
-    'missing items documented for all 7 shop types',
-    ALL_TYPES.every(t => SHOP_MISSING_ITEMS_BY_TYPE[t].length > 0),
-  );
-  check(
-    'prices match base + levelsCompleted * perLevel',
+    'prices follow base + levelsCompleted * perLevel',
     computeShopItemPrice('bombBag', 0) === 2250 &&
       computeShopItemPrice('bombBag', 3) === 3000 &&
-      computeShopItemPrice('ropePile', 0) === 2250 &&
-      computeShopItemPrice('bombBox', 0) === 2250 &&
       computeShopItemPrice('shotgun', 0) === 13500 &&
       computeShopItemPrice('shotgun', 2) === 16500 &&
-      computeShopItemPrice('present', 0) === 8000 &&
-      computeShopItemPrice('present', 1) === 8800,
+      computeShopItemPrice('cape', 0) === 10800 &&
+      computeShopItemPrice('jetpack', 0) === 18000 &&
+      computeShopItemPrice('powerpack', 0) === 16000,
   );
 }
 
-console.log('2. Repeat rates & special shop types (4000 seeded trials each)');
+console.log('3. Repeat rates & special shop types (4000 seeded trials each)');
 {
   const trials = 4000;
   for (const [shopType, expectedRate] of [
@@ -82,15 +119,18 @@ console.log('2. Repeat rates & special shop types (4000 seeded trials each)');
     let repeats = 0;
     let onlyFromPool = true;
     let atMostOneRepeat = true;
+    let always4 = true;
     const allowed = new Set(SHOP_POOL_WEIGHTS[shopType].map(e => e.itemId));
     for (let i = 0; i < trials; i++) {
       const items = rollShopStock(shopType, rng, 4);
+      if (items.length !== 4) always4 = false;
       if (items.some(id => !allowed.has(id))) onlyFromPool = false;
       const dupCount = items.length - new Set(items).size;
       if (dupCount > 1) atMostOneRepeat = false;
       if (dupCount > 0) repeats++;
     }
     const rate = repeats / trials;
+    check(`${shopType} fills all 4 slots`, always4);
     check(`${shopType} stocks only from its own pool`, onlyFromPool);
     check(`${shopType} has at most 1 repeated item`, atMostOneRepeat);
     check(
@@ -98,72 +138,72 @@ console.log('2. Repeat rates & special shop types (4000 seeded trials each)');
       expectedRate === 0 ? repeats === 0 : Math.abs(rate - expectedRate) < 0.03,
       `got=${(rate * 100).toFixed(2)}% expected=${(expectedRate * 100).toFixed(0)}%`,
     );
-    check(
-      `${shopType} config repeat chance constant matches`,
-      SHOP_REPEAT_CHANCE[shopType] === expectedRate,
-    );
+    check(`${shopType} config repeat chance constant matches`, SHOP_REPEAT_CHANCE[shopType] === expectedRate);
   }
 
   // Pet, Hired Hand, Dice House
   const rng = seeded(99);
-  for (let i = 0; i < 20; i++) {
+  let petsOk = true;
+  const seenPets = new Set<ShopItemId>();
+  const seenMounts = new Set<ShopItemId>();
+  for (let i = 0; i < 200; i++) {
     const pets = rollShopStock('pets', rng);
-    if (pets.length !== 2 || pets[0] !== 'ropePile' || pets[1] !== 'ropePile') {
-      check('pets always stocks 2 Rope Piles', false, JSON.stringify(pets));
-      break;
+    if (
+      pets.length !== 4 ||
+      pets[0] !== 'ropePile' ||
+      pets[1] !== 'ropePile' ||
+      !PET_SHOP_PETS.includes(pets[2]) ||
+      !PET_SHOP_MOUNTS.includes(pets[3])
+    ) {
+      petsOk = false;
+    } else {
+      seenPets.add(pets[2]);
+      seenMounts.add(pets[3]);
     }
   }
-  check('pets always stocks 2 Rope Piles', true);
+  check(
+    'pets stocks 2 Rope Piles + 1 chosen pet + 1 mount',
+    petsOk && seenPets.size === 3 && seenMounts.size === 3,
+  );
 
   const hhAllowed = new Set(SHOP_POOL_WEIGHTS.clothing.map(e => e.itemId));
-  const diceAllowed = new Set<ShopItemId>(['bombBag', 'bombBox', 'ropePile', 'shotgun']);
-  const diceCounts: Record<string, number> = { bombBag: 0, bombBox: 0, ropePile: 0, shotgun: 0 };
+  const diceAllowed = new Set(SHOP_POOL_WEIGHTS.dice.map(e => e.itemId));
   let hhOk = true;
   let diceOk = true;
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 300; i++) {
     const hh = rollShopStock('hired_hand', rng);
-    if (hh.length !== 1 || !hhAllowed.has(hh[0])) hhOk = false;
+    if (hh.length !== 2 || hh[0] !== 'hiredHand' || !hhAllowed.has(hh[1])) hhOk = false;
     const dice = rollShopStock('dice', rng);
     if (dice.length !== 1 || !diceAllowed.has(dice[0])) diceOk = false;
-    else diceCounts[dice[0]]++;
   }
-  check('hired_hand stocks 1 clothing item', hhOk);
-  check(
-    'dice stocks 1 prize item from Overlunky existing subset (no Present)',
-    diceOk && Object.values(diceCounts).every(c => c > 0),
-    JSON.stringify(diceCounts),
-  );
+  check('hired_hand stocks 1 hiredHand + 1 clothing item', hhOk);
+  check('dice stocks 1 prize item from full Overlunky list', diceOk);
 }
 
-console.log('3. Room stock placement & isShopItem flag');
+console.log('4. Room stock placement & non-shop props isolation');
 {
   const eng = new Engine(777);
   const room = eng.shop.rooms[0];
   check(
-    'general room stocks 4 shop items with valid prices & flags',
-    room.shopType === 'general' &&
-      room.stock.length === 4 &&
+    'seeded engine shop rolls valid type and stocks items with prices & flags',
+    SHOP_TYPES.includes(room.shopType) &&
+      room.stock.length >= 1 &&
       room.stock.every(
         it =>
+          it.kind === 'shopItem' &&
           it.isShopItem === true &&
-          VALID_ITEMS.has(it.itemId) &&
+          !it.bought &&
           it.price === computeShopItemPrice(it.itemId) &&
           it.ty === 31,
       ),
-    JSON.stringify(room.stock),
   );
   check(
-    'general items placed at x=69,68,67,66 (slot 0 on S marker)',
-    room.stock.map(it => it.tx).join(',') === '69,68,67,66',
-    room.stock.map(it => it.tx).join(','),
-  );
-  check(
-    'mirrored room has shop items distinct from engine.props (non-shop items untouched)',
+    'shop items do not pollute engine.props',
     eng.props.every(p => !('isShopItem' in p)),
   );
 }
 
-console.log('4. Sign icon frame mapping & rendering');
+console.log('5. Sign icon frames, shop sprites & price tag rendering across all 7 shop types');
 {
   const expectedFrames: Record<ShopType, number> = {
     general: 86,
@@ -174,15 +214,14 @@ console.log('4. Sign icon frame mapping & rendering');
     clothing: 97,
     hired_hand: 98,
   };
-  for (const t of ALL_TYPES) {
+  for (const t of SHOP_TYPES) {
     const [cx, cy] = CONFIG.shop.signIconCells[t];
     const frame = cy * 10 + cx;
     check(`${t} sign icon frame = ${expectedFrames[t]} ([${cx},${cy}])`, frame === expectedFrames[t]);
   }
 
-  for (const t of ALL_TYPES) {
+  for (const t of SHOP_TYPES) {
     const eng = new Engine(12345);
-    eng.shop.rooms.length = 0;
     const custom = new ShopSystem(eng.level.w, eng.level.h);
     const room = custom.placeRoom(eng.level, 'shop', 63, 25, 'left', seeded(101), t);
     (eng as unknown as { shop: ShopSystem }).shop = custom;
@@ -190,6 +229,11 @@ console.log('4. Sign icon frame mapping & rendering');
     eng.prevCamX = eng.camX;
     eng.camY = 22.75 * TILE;
     eng.prevCamY = eng.camY;
+
+    const shopEntities: Partial<Record<ShopItemId, HTMLImageElement>> = {};
+    for (const [id, spec] of Object.entries(CONFIG.shop.itemSpecs)) {
+      if (spec.spriteUrl) shopEntities[id as ShopItemId] = { naturalWidth: 128, naturalHeight: 128 } as HTMLImageElement;
+    }
 
     const images: RenderImages = {
       player: { naturalWidth: 2048 } as HTMLImageElement,
@@ -201,10 +245,13 @@ console.log('4. Sign icon frame mapping & rendering');
       bg: { naturalWidth: 512 } as HTMLImageElement,
       floorWood: { naturalWidth: 1280 } as HTMLImageElement,
       shopkeeper: { naturalWidth: 768 } as HTMLImageElement,
+      shopEntities,
     };
 
     const draws: Array<{ img: unknown; sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number }> = [];
+    const texts: string[] = [];
     const ctx = {
+      canvas: { width: 1280, height: 720 },
       fillStyle: '',
       strokeStyle: '',
       lineWidth: 1,
@@ -213,6 +260,7 @@ console.log('4. Sign icon frame mapping & rendering');
       font: '',
       textAlign: 'left',
       textBaseline: 'alphabetic',
+      lineJoin: 'miter',
       imageSmoothingEnabled: true,
       setTransform() {},
       save() {},
@@ -231,8 +279,11 @@ console.log('4. Sign icon frame mapping & rendering');
       stroke() {},
       fillRect() {},
       strokeRect() {},
-      fillText() {},
-      measureText: () => ({ width: 0 }),
+      fillText(txt: string) {
+        texts.push(txt);
+      },
+      strokeText() {},
+      measureText: () => ({ width: 50, actualBoundingBoxAscent: 12, actualBoundingBoxDescent: 4 }),
       drawImage(img: unknown, sx: number, sy: number, sw: number, sh: number, dx?: number, dy?: number, dw?: number, dh?: number) {
         if (dx === undefined) draws.push({ img, sx: 0, sy: 0, sw: 0, sh: 0, dx: sx, dy: sy, dw: sw, dh: sh });
         else draws.push({ img, sx, sy, sw, sh, dx, dy: dy!, dw: dw!, dh: dh! });
@@ -253,19 +304,20 @@ console.log('4. Sign icon frame mapping & rendering');
         Math.floor(d.sy / woodCs) === icy &&
         d.sw < woodCs * 1.1,
     );
-    check(
-      `${t} draws sign icon [${icx},${icy}] on top of wooden sign board`,
-      signBoardIdx >= 0 && signIconIdx > signBoardIdx,
-      `board=${signBoardIdx} icon=${signIconIdx}`,
-    );
+    check(`${t} draws sign icon [${icx},${icy}] on board`, signBoardIdx >= 0 && signIconIdx > signBoardIdx);
 
-    const itemDraws = draws.filter(d => d.img === images.items);
     const allStockDrawn = room.stock.every(st => {
-      const sp = CONFIG.shop.itemSprites[st.itemId];
-      const cs = CONFIG.itemsCellPx;
-      return itemDraws.some(d => d.sx === sp.cell[0] * cs && d.sy === sp.cell[1] * cs);
+      const sp = CONFIG.shop.itemSpecs[st.itemId];
+      if (sp.cell) {
+        const cs = CONFIG.itemsCellPx;
+        return draws.some(d => d.img === images.items && d.sx === sp.cell![0] * cs && d.sy === sp.cell![1] * cs);
+      }
+      return draws.some(d => d.img === shopEntities[st.itemId]);
     });
     check(`${t} draws all ${room.stock.length} stocked item sprites`, allStockDrawn);
+
+    const allPricesDrawn = room.stock.every(st => texts.includes(`$${st.price.toLocaleString('en-US')}`));
+    check(`${t} draws price tags for all unbought items`, allPricesDrawn);
   }
 }
 

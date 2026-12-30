@@ -1,15 +1,22 @@
-// Shop stock pools, weights, repeat rates, prices, and missing-item audit.
-// Uses ONLY item types that exist in the project today:
-// bombBag, ropePile, bombBox (CrateLootKind) and shotgun, present (PropKind).
+// Shop type randomness, full measured stock pools & repeat rates, prices,
+// and missing-gameplay inventory. Every stocked item uses its real sprite.
 import { CONFIG } from '../config';
-import type { ShopType } from './types';
-
-export type ShopItemId = 'bombBag' | 'ropePile' | 'bombBox' | 'shotgun' | 'present';
+import type { ShopItemId, ShopType } from './types';
 
 export interface ShopPoolEntry {
   itemId: ShopItemId;
   weight: number;
 }
+
+export const SHOP_TYPES: readonly ShopType[] = [
+  'hired_hand',
+  'clothing',
+  'weapon',
+  'general',
+  'specialty',
+  'dice',
+  'pets',
+];
 
 /**
  * Measured repeat rate (share of shops with one repeated item across slots;
@@ -25,90 +32,159 @@ export const SHOP_REPEAT_CHANCE: Readonly<Record<ShopType, number>> = {
   dice: 0,
 };
 
-/** Existing-only item pools for each shop type (relative weights preserved). */
+export const PET_SHOP_PETS: readonly ShopItemId[] = ['petDog', 'petCat', 'petHamster'];
+export const PET_SHOP_MOUNTS: readonly ShopItemId[] = ['rockDog', 'axolotl', 'turkey'];
+
+/** Full measured item pools for each shop type. */
 export const SHOP_POOL_WEIGHTS: Readonly<Record<ShopType, readonly ShopPoolEntry[]>> = {
   general: [
+    { itemId: 'compass', weight: 1 },
+    { itemId: 'parachute', weight: 1 },
+    { itemId: 'paste', weight: 1 },
     { itemId: 'ropePile', weight: 1 },
     { itemId: 'bombBag', weight: 1 },
     { itemId: 'bombBox', weight: 1 },
     { itemId: 'present', weight: 1 },
   ],
   clothing: [
+    { itemId: 'cape', weight: 1 },
+    { itemId: 'springShoes', weight: 1 },
+    { itemId: 'spikeShoes', weight: 1 },
+    { itemId: 'spectacles', weight: 1 },
+    { itemId: 'climbingGloves', weight: 1 },
+    { itemId: 'pitchersMitt', weight: 1 },
     { itemId: 'ropePile', weight: 1 },
     { itemId: 'present', weight: 0.25 },
   ],
   weapon: [
     { itemId: 'shotgun', weight: 1 },
+    { itemId: 'freezeRay', weight: 1 },
+    { itemId: 'crossbow', weight: 1 },
+    { itemId: 'webGun', weight: 1 },
+    { itemId: 'machete', weight: 1 },
+    { itemId: 'boomerang', weight: 1 },
+    { itemId: 'metalShield', weight: 1 },
+    { itemId: 'powerpack', weight: 1 },
+    { itemId: 'spikeShoes', weight: 1 },
     { itemId: 'bombBag', weight: 1 },
     { itemId: 'bombBox', weight: 1 },
     { itemId: 'present', weight: 1 },
   ],
   specialty: [
+    { itemId: 'jetpack', weight: 1 },
+    { itemId: 'hoverpack', weight: 1 },
+    { itemId: 'powerpack', weight: 1 },
+    { itemId: 'telepack', weight: 1 },
+    { itemId: 'teleporter', weight: 1 },
+    { itemId: 'camera', weight: 1 },
+    { itemId: 'freezeRay', weight: 1 },
+    { itemId: 'metalShield', weight: 1 },
+    { itemId: 'mattock', weight: 1 },
     { itemId: 'bombBox', weight: 1 },
+    { itemId: 'spectacles', weight: 1 },
+    { itemId: 'compass', weight: 1 },
+    { itemId: 'skeletonKey', weight: 1 },
     { itemId: 'present', weight: 1 },
   ],
   pets: [
     { itemId: 'ropePile', weight: 1 },
+    { itemId: 'petDog', weight: 1 },
+    { itemId: 'petCat', weight: 1 },
+    { itemId: 'petHamster', weight: 1 },
+    { itemId: 'rockDog', weight: 1 },
+    { itemId: 'axolotl', weight: 1 },
+    { itemId: 'turkey', weight: 1 },
   ],
   hired_hand: [
+    { itemId: 'hiredHand', weight: 1 },
+    { itemId: 'cape', weight: 1 },
+    { itemId: 'springShoes', weight: 1 },
+    { itemId: 'spikeShoes', weight: 1 },
+    { itemId: 'spectacles', weight: 1 },
+    { itemId: 'climbingGloves', weight: 1 },
+    { itemId: 'pitchersMitt', weight: 1 },
     { itemId: 'ropePile', weight: 1 },
     { itemId: 'present', weight: 0.25 },
   ],
-  // Default Dice House prize list per Overlunky (equal chance each; existing items only — no Present).
+  // Full Overlunky default Dice House prize list (25 items, equal chance each).
   dice: [
     { itemId: 'bombBag', weight: 1 },
     { itemId: 'bombBox', weight: 1 },
     { itemId: 'ropePile', weight: 1 },
+    { itemId: 'compass', weight: 1 },
+    { itemId: 'paste', weight: 1 },
+    { itemId: 'parachute', weight: 1 },
+    { itemId: 'cape', weight: 1 },
+    { itemId: 'spectacles', weight: 1 },
+    { itemId: 'climbingGloves', weight: 1 },
+    { itemId: 'pitchersMitt', weight: 1 },
+    { itemId: 'spikeShoes', weight: 1 },
+    { itemId: 'springShoes', weight: 1 },
+    { itemId: 'machete', weight: 1 },
+    { itemId: 'boomerang', weight: 1 },
+    { itemId: 'crossbow', weight: 1 },
     { itemId: 'shotgun', weight: 1 },
+    { itemId: 'freezeRay', weight: 1 },
+    { itemId: 'webGun', weight: 1 },
+    { itemId: 'camera', weight: 1 },
+    { itemId: 'mattock', weight: 1 },
+    { itemId: 'jetpack', weight: 1 },
+    { itemId: 'hoverpack', weight: 1 },
+    { itemId: 'teleporter', weight: 1 },
+    { itemId: 'telepack', weight: 1 },
+    { itemId: 'powerpack', weight: 1 },
   ],
 };
 
-/** Items from the measured pools that do not exist in this project yet. */
-export const SHOP_MISSING_ITEMS_BY_TYPE: Readonly<Record<ShopType, readonly string[]>> = {
-  general: ['Compass', 'Parachute', 'Paste'],
-  clothing: ['Cape', 'Spring Shoes', 'Spike Shoes', 'Spectacles', 'Climbing Gloves', "Pitcher's Mitt"],
-  weapon: ['Freeze Ray', 'Crossbow', 'Web Gun', 'Machete', 'Boomerang', 'Metal Shield', 'Powerpack', 'Spike Shoes'],
-  specialty: [
-    'Jetpack',
-    'Hoverpack',
-    'Powerpack',
-    'Telepack',
-    'Teleporter',
-    'Camera',
-    'Freeze Ray',
-    'Metal Shield',
-    'Mattock',
-    'Spectacles',
-    'Compass',
-    'Skeleton Key',
-  ],
-  pets: ['Pet (Monty/Percy/Poochi)', 'Rock Dog / Axolotl / Turkey mount'],
-  hired_hand: ['Hired Hand'],
-  dice: [
-    'Compass',
-    'Paste',
-    'Parachute',
-    'Cape',
-    'Spectacles',
-    'Climbing Gloves',
-    "Pitcher's Mitt",
-    'Spike Shoes',
-    'Spring Shoes',
-    'Machete',
-    'Boomerang',
-    'Crossbow',
-    'Freeze Ray',
-    'Web Gun',
-    'Camera',
-    'Mattock',
-    'Jetpack',
-    'Hoverpack',
-    'Teleporter',
-    'Telepack',
-    'Powerpack',
-    'Dice betting mechanic / prize dispenser',
-  ],
-};
+/**
+ * Items stocked, shown with real sprites, priced, carryable, and buyable that
+ * have no active gameplay effect yet in this phase.
+ */
+export const SHOP_ITEMS_WITHOUT_GAMEPLAY: readonly ShopItemId[] = [
+  'compass',
+  'parachute',
+  'paste',
+  'present',
+  'cape',
+  'springShoes',
+  'spikeShoes',
+  'spectacles',
+  'climbingGloves',
+  'pitchersMitt',
+  'freezeRay',
+  'crossbow',
+  'webGun',
+  'machete',
+  'boomerang',
+  'metalShield',
+  'powerpack',
+  'jetpack',
+  'hoverpack',
+  'telepack',
+  'teleporter',
+  'camera',
+  'mattock',
+  'skeletonKey',
+  'hiredHand',
+  'petDog',
+  'petCat',
+  'petHamster',
+  'rockDog',
+  'axolotl',
+  'turkey',
+];
+
+export function rollShopType(rng: () => number): ShopType {
+  const weights = CONFIG.shop.typeWeights;
+  let total = 0;
+  for (const t of SHOP_TYPES) total += weights[t];
+  let roll = rng() * total;
+  for (const t of SHOP_TYPES) {
+    roll -= weights[t];
+    if (roll < 0) return t;
+  }
+  return SHOP_TYPES[SHOP_TYPES.length - 1];
+}
 
 export function computeShopItemPrice(
   itemId: ShopItemId,
@@ -118,7 +194,7 @@ export function computeShopItemPrice(
   return entry.base + levelsCompleted * entry.perLevel;
 }
 
-function pickWeighted(entries: readonly ShopPoolEntry[], rng: () => number): ShopItemId {
+function pickWeighted<T extends string>(entries: ReadonlyArray<{ itemId: T; weight: number }>, rng: () => number): T {
   let total = 0;
   for (const e of entries) total += e.weight;
   let roll = rng() * total;
@@ -147,23 +223,30 @@ function pickWithoutReplacement(
 }
 
 /**
- * Rolls stock for a single shop room using only existing item types.
- * - general/clothing/weapon/specialty: up to `slotCount` (4) slots; all distinct
- *   unless the repeat roll succeeds, in which case one slot repeats an already
- *   chosen item. Specialty never repeats. When fewer unique existing items are
- *   implemented than `slotCount`, extra unimplemented slots are left empty.
- * - pets: 2 Rope Piles (pet & mount are missing).
- * - hired_hand: 1 clothing item (hired hand is missing).
- * - dice: 1 prize item on display (dice betting is missing).
+ * Rolls stock for a single shop room using the full measured pools & repeat rules:
+ * - general/clothing/weapon/specialty: 4 slots; distinct unless repeat chance hits
+ *   (then 1 item repeats). Specialty never repeats.
+ * - pets: 2 Rope Piles, 1 chosen pet (Monty/Percy/Poochi), and 1 mount (Rock Dog/Axolotl/Turkey).
+ * - hired_hand: 1 Hired Hand and 1 Clothing pool item.
+ * - dice: 1 Overlunky default prize item on display.
  */
 export function rollShopStock(
   shopType: ShopType,
   rng: () => number,
   slotCount = 4,
 ): ShopItemId[] {
-  if (shopType === 'pets') return ['ropePile', 'ropePile'];
-  if (shopType === 'hired_hand') return [pickWeighted(SHOP_POOL_WEIGHTS.clothing, rng)];
-  if (shopType === 'dice') return [pickWeighted(SHOP_POOL_WEIGHTS.dice, rng)];
+  if (shopType === 'pets') {
+    const pet = PET_SHOP_PETS[Math.floor(rng() * PET_SHOP_PETS.length) % PET_SHOP_PETS.length];
+    const mount = PET_SHOP_MOUNTS[Math.floor(rng() * PET_SHOP_MOUNTS.length) % PET_SHOP_MOUNTS.length];
+    return ['ropePile', 'ropePile', pet, mount];
+  }
+  if (shopType === 'hired_hand') {
+    const clothingItem = pickWeighted(SHOP_POOL_WEIGHTS.clothing, rng);
+    return ['hiredHand', clothingItem];
+  }
+  if (shopType === 'dice') {
+    return [pickWeighted(SHOP_POOL_WEIGHTS.dice, rng)];
+  }
 
   const pool = SHOP_POOL_WEIGHTS[shopType];
   if (pool.length === 0 || slotCount <= 0) return [];

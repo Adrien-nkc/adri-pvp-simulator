@@ -1,4 +1,5 @@
-import { CONFIG } from './config';
+import { CONFIG, shopItemMotion } from './config';
+import type { ShopStockItem } from './shop/types';
 
 export const TILE = CONFIG.tile;
 export const PLAYER_W = CONFIG.player.widthTiles * TILE;
@@ -26,6 +27,15 @@ export type SoundEvent =
   | 'pickupBomb'
   | 'pickupBody'
   | 'pickupShotgun'
+  | 'pickupSkull'
+  | 'pickupIdol'
+  | 'pickupKey'
+  | 'pickupChest'
+  | 'pickupPresent'
+  | 'pickupEggplant'
+  | 'pickupDie'
+  | 'pickupUshabti'
+  | 'dieCollision'
   | 'shotgunFire'
   | 'shotgunRicochet'
   | 'shotgunSnap'
@@ -36,7 +46,9 @@ export type SoundEvent =
   | 'ropeAttach'
   | 'bodyHit'
   | 'shopEnter'
-  | 'shopExit';
+  | 'shopExit'
+  | 'shopBuy'
+  | 'shopNope';
 
 export interface Rect {
   x: number;
@@ -131,7 +143,7 @@ export interface PlayerState extends ActorMotion {
   recoilLockFrames?: number; // frames during which held movement cannot cancel recoil
   recoilActive?: boolean; // grounded recoil slide using CONFIG.shotgun.recoilFriction
   recoilSkipMove?: boolean; // press-frame skip on grounded standing recoil so slide totals 1.24 tiles
-  held: PropState | EnemyState | PlayerState | null; // carried entity (null = empty hands)
+  held: PropState | EnemyState | PlayerState | ShopStockItem | null; // carried entity (null = empty hands)
 }
 
 // x, y = bottom-left corner of feet (pixels).
@@ -177,6 +189,9 @@ export interface PropState extends MovementAttribution {
   facing?: 1 | -1; // shotgun facing direction
   crateContents?: CrateLootKind; // shared container loot, rolled once at spawn
   crateHp?: number; // hp is the actor discriminator. Zero marks the final visible frame.
+  dieFace?: number; // resolved die face 1-6; meaningful only for kind 'die'
+  dieRolling?: boolean; // die is tumbling; face hidden until it settles
+  dieSpin?: number; // fixed-step counter driving the roll animation frame
 }
 
 export interface ShotgunPellet {
@@ -255,7 +270,7 @@ export interface PickupPopup {
   maxLife: number;
 }
 
-export type Movable = PlayerState | EnemyState | PropState;
+export type Movable = PlayerState | EnemyState | PropState | ShopStockItem;
 
 export function itemProfile(kind: PropKind) {
   return kind === 'bomb' ? CONFIG.bomb : CONFIG.objectPhysics[kind];
@@ -263,6 +278,7 @@ export function itemProfile(kind: PropKind) {
 
 // The co-op dummy and player share the same material and impact profile.
 export function projectileProfile(body: Movable) {
+  if (body.kind === 'shopItem') return shopItemMotion(body.itemId);
   if (body.kind === 'caveman' && !body.alive && !body.blastMotion) return CONFIG.objectPhysics.corpse;
   const kind = body.kind === 'npc' || body.kind === 'player' ? 'dummy' : body.kind;
   return kind === 'dummy' || kind === 'caveman' ? CONFIG.objectPhysics[kind] : itemProfile(kind);

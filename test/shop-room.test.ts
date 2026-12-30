@@ -304,7 +304,7 @@ console.log('5. Per-player-ID state isolation');
   eng.shop.getPlayerState(p1.id).money = 500;
   eng.shop.getPlayerState(p1.id).angered = true;
   const s2 = eng.shop.getPlayerState(p2.id);
-  check('p2 state unaffected by p1 mutation', s2.money === 0 && !s2.angered);
+  check('p2 state unaffected by p1 mutation', s2.money === CONFIG.shop.startingMoney && !s2.angered);
 
   eng.shop.registerPlayer(999, 1200);
   check(

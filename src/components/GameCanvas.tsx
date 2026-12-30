@@ -16,6 +16,15 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const shopEntities: Partial<Record<keyof typeof CONFIG.shop.itemSpecs, HTMLImageElement>> = {};
+    for (const [id, spec] of Object.entries(CONFIG.shop.itemSpecs)) {
+      if (spec.spriteUrl) {
+        const im = new Image();
+        im.src = spec.spriteUrl;
+        shopEntities[id as keyof typeof CONFIG.shop.itemSpecs] = im;
+      }
+    }
+
     const images = {
       player: new Image(),
       floor: new Image(),
@@ -32,6 +41,8 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
       floorWood: new Image(),
       shopkeeper: new Image(),
       hudText: new Image(),
+      dieRoll: new Image(),
+      shopEntities,
     };
     images.player.src = SPRITE_URL;
     images.floor.src = CONFIG.floorSheetUrl;
@@ -48,6 +59,7 @@ export default function GameCanvas({ engine, onReset }: { engine: Engine; onRese
     images.floorWood.src = CONFIG.shop.woodSheetUrl;
     images.shopkeeper.src = CONFIG.shop.shopkeeperSheetUrl;
     images.hudText.src = CONFIG.shop.hudTextSheetUrl;
+    images.dieRoll.src = CONFIG.die.rollSheetUrl;
     void document.fonts?.load(`italic 600 40px "${CONFIG.shop.dialogue.fontFamily}"`).catch(() => {});
     const sound = new SoundPlayer();
     const music = new MusicPlayer();

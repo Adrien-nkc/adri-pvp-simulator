@@ -3,6 +3,7 @@ import { ExplosionEffects, type TerrainMaterial } from './explosionEffects';
 import { ItemDebris, type ItemFragment } from './itemDebris';
 import { ImpactDebug } from './impactDebug';
 import { ShopSystem } from './shop/shopSystem';
+import type { ShopItemId, ShopStockItem } from './shop/types';
 import { WorldContacts, crossesDuringStep, qualifiesAxis } from './worldPhysics';
 import {
   TILE,
@@ -66,13 +67,18 @@ export interface DebugFlightTracePath {
   impacts: DebugFlightTracePoint[];
 }
 
-type HeldToolItemType = PropKind | 'dummy' | 'caveman' | 'corpse';
+type HeldToolItemType = PropKind | ShopItemId | 'dummy' | 'caveman' | 'corpse';
 type HeldToolPose = 'idle' | 'walk' | 'jump' | 'crouch';
 
 interface HeldToolPlacement {
   dx: number;
   dy: number;
   sizePx: number;
+}
+
+export const FIXED_DT = 1 / 60; // s — physics step
+function velocityPx(tilesPerFrame: number): number {
+  return (tilesPerFrame * TILE) / FIXED_DT;
 }
 
 const VIEW_W = CONFIG.viewTilesX * TILE;
@@ -197,8 +203,32 @@ function approachZero(v: number, decel: number): number {
   return 0;
 }
 
-export const FIXED_DT = 1 / 60; // s — physics step
-const velocityPx = (tilesPerFrame: number) => tilesPerFrame * TILE / FIXED_DT;
+// Die enters its rolling state only above this speed; gentle put-downs and
+// short drops stay under it while throws and whip launches go well over it.
+const DIE_ROLL_MIN_SPEED = velocityPx(CONFIG.die.rollMinSpeedTilesPerFrame);
+
+// S2 pick_up_<item>.wav per carryable prop. chestKey/lockedChest share the
+// chest/key sounds and ushabti uses ushabti_gold (no dedicated pick_up file).
+const PICKUP_SOUND: Record<PropKind, SoundEvent> = {
+  rock: 'pickupRock',
+  pot: 'pickupPot',
+  skull: 'pickupSkull',
+  crate: 'pickupCrate',
+  idol: 'pickupIdol',
+  ushabti: 'pickupUshabti',
+  key: 'pickupKey',
+  chestKey: 'pickupKey',
+  chest: 'pickupChest',
+  lockedChest: 'pickupChest',
+  present: 'pickupPresent',
+  eggplant: 'pickupEggplant',
+  die: 'pickupDie',
+  shotgun: 'pickupShotgun',
+  bomb: 'pickupBomb',
+};
+
+// Minimum impact speed (px/s) before a thrown die clatters.
+const DIE_CLATTER_MIN = velocityPx(0.05);
 
 // Signed distances between logical centers at the damage step, in tiles (+Y up).
 // Reach is decided by the existing blast hit test, independently of force.
@@ -354,12 +384,12 @@ export class Engine {
   private readonly tossedPutdowns = new WeakSet<object>();
   private readonly itemActions = new Map<PlayerState, {
     kind: 'putDown' | 'throw';
-    item: PropState;
+    item: PropState | ShopStockItem;
     remaining: number;
   } | {
     kind: 'pickup';
     reach: Rect;
-    item: PropState;
+    item: PropState | ShopStockItem;
     remaining: number;
   }>();
   private readonly justReleasedPutdowns = new WeakSet<object>();
@@ -409,13 +439,19 @@ export class Engine {
   private readonly shopRandom: () => number;
   private readonly lootRandom: () => number;
   private readonly pelletRandom: () => number;
+  private readonly dieRandom: () => number;
   constructor(lootSeed = Math.floor(Math.random() * 0x100000000)) {
     this.lootRandom = seededRandom(lootSeed);
     this.pelletRandom = seededRandom(lootSeed ^ 0x51a7);
     this.shopRandom = seededRandom(lootSeed ^ 0x5b09);
+    this.dieRandom = seededRandom(lootSeed ^ 0xd1e);
     this.level = this.buildLevel();
     this.shop = new ShopSystem(this.level.w, this.level.h);
-    if (CONFIG.shop.enabled) {
+    const shouldSpawnShop =
+      CONFIG.shop.enabled &&
+      (CONFIG.shop.spawnChance >= 1 ||
+        (CONFIG.shop.spawnChance > 0 && this.shopRandom() < CONFIG.shop.spawnChance));
+    if (shouldSpawnShop) {
       this.shop.placeRoom(
         this.level,
         CONFIG.shop.template,
@@ -550,7 +586,7 @@ export class Engine {
     return probe.x - item.x;
   }
 
-  getHeldItemToolVisualSize(p: PlayerState, held: PlayerState | EnemyState | PropState, defaultSizePx: number): number {
+  getHeldItemToolVisualSize(p: PlayerState, held: PlayerState | EnemyState | PropState | ShopStockItem, defaultSizePx: number): number {
     if (!this.heldItemToolEnabled || p.id !== this.players[0].id) {
       return this.heldToolDefaultPlacement(held, defaultSizePx).sizePx;
     }
@@ -687,9 +723,10 @@ export class Engine {
     }
   }
 
-  private heldToolItemType(held: PlayerState | EnemyState | PropState): HeldToolItemType {
+  private heldToolItemType(held: PlayerState | EnemyState | PropState | ShopStockItem): HeldToolItemType {
     if ('charging' in held) return held.alive ? 'caveman' : 'corpse';
-    return 'human' in held ? 'dummy' : held.kind;
+    if ('human' in held) return 'dummy';
+    return held.kind === 'shopItem' ? held.itemId : held.kind;
   }
 
   private heldToolPose(p: PlayerState): HeldToolPose {
@@ -699,9 +736,10 @@ export class Engine {
     return 'idle';
   }
 
-  private heldToolDefaultSize(held: PlayerState | EnemyState | PropState): number {
+  private heldToolDefaultSize(held: PlayerState | EnemyState | PropState | ShopStockItem): number {
     if ('charging' in held) return CONFIG.cavemanBoxTiles * TILE;
     if ('human' in held) return CONFIG.player.spriteBoxTiles * TILE;
+    if (held.kind === 'shopItem') return CONFIG.shop.itemSpecs[held.itemId].spriteTiles * TILE;
     if (held.kind === 'rock' || held.kind === 'bomb') {
       return CONFIG.carry.heldItemToolDefaults[held.kind].sizePx;
     }
@@ -711,7 +749,7 @@ export class Engine {
   }
 
   private heldToolDefaultPlacement(
-    held: PlayerState | EnemyState | PropState,
+    held: PlayerState | EnemyState | PropState | ShopStockItem,
     defaultSizePx: number,
   ): HeldToolPlacement {
     if ('kind' in held && (held.kind === 'rock' || held.kind === 'bomb')) {
@@ -723,7 +761,7 @@ export class Engine {
 
   private heldItemToolPlacement(
     p: PlayerState,
-    held: PlayerState | EnemyState | PropState,
+    held: PlayerState | EnemyState | PropState | ShopStockItem,
     defaultSizePx: number,
   ): HeldToolPlacement {
     const key = `${this.heldToolItemType(held)}/${this.heldToolPose(p)}`;
@@ -735,7 +773,7 @@ export class Engine {
     return value;
   }
 
-  private logHeldItemToolValue(p: PlayerState, held: PlayerState | EnemyState | PropState) {
+  private logHeldItemToolValue(p: PlayerState, held: PlayerState | EnemyState | PropState | ShopStockItem) {
     const value = this.heldItemToolPlacement(p, held, this.heldToolDefaultSize(held));
     console.log(`[Held item tool] ${this.heldToolItemType(held)}/${this.heldToolPose(p)} ` +
       `x=${value.dx}px y=${value.dy}px size=${value.sizePx.toFixed(2)}px`);
@@ -754,12 +792,13 @@ export class Engine {
     this.logHeldItemToolValue(p, p.held);
   }
 
-  private positionHeld(p: PlayerState, held: PlayerState | EnemyState | PropState) {
+  private positionHeld(p: PlayerState, held: PlayerState | EnemyState | PropState | ShopStockItem) {
     const metric =
       'charging' in held ? CONFIG.itemMetrics.caveman :
-      'human' in held || held.kind === 'bomb' ? null : CONFIG.itemMetrics[held.kind];
+      'human' in held || held.kind === 'bomb' ? null :
+      held.kind === 'shopItem' ? CONFIG.shop.itemSpecs[held.itemId] : CONFIG.itemMetrics[held.kind];
     if (metric) {
-      if ('facing' in held && held.kind === 'shotgun') held.facing = p.facing;
+      if ('facing' in held && (held.kind === 'shotgun' || held.kind === 'shopItem')) held.facing = p.facing;
       // Measured center-to-center offset (+y up, converted to engine +y down).
       const pCx = p.x + p.w / 2;
       const pCy = p.y - CONFIG.actorCenterAboveFeetTiles * TILE;
@@ -1323,6 +1362,10 @@ export class Engine {
       prop.prevX = prop.x;
       prop.prevY = prop.y;
     }
+    for (const item of this.shop.allStockItems()) {
+      item.prevX = item.x;
+      item.prevY = item.y;
+    }
     for (const b of this.blood) { b.prevX = b.x; b.prevY = b.y; }
     this.prevCamX = this.camX;
     this.prevCamY = this.camY;
@@ -1357,6 +1400,11 @@ export class Engine {
     // the bomb. An impulse first moves its target on the next fixed step.
     const expired: PropState[] = [];
     for (const prop of [...this.props].sort(byId)) this.stepProp(prop, dt, expired);
+    for (const item of this.shop.allStockItems()) {
+      if (!item.alive || this.isHeld(item) || this.stunReleases.has(item)) continue;
+      if (this.justReleasedPutdowns.delete(item)) continue;
+      this.stepProjectile(item, projectileProfile(item), dt, this.thrownEntities.get(item));
+    }
     this.worldContacts.resolve(velocityPx(1), (a, b, ab, ba) => {
       // Reciprocal hits exchange credit from the same pre-contact snapshot.
       const ownerA = a.item.ownerId, ownerB = b.item.ownerId;
@@ -1619,7 +1667,7 @@ export class Engine {
     const turn = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
     if (turn && p.whipT <= 0) p.facing = turn < 0 ? -1 : 1;
     if (p.whipT <= 0 && pressed.has('KeyJ')) {
-      if (p.held && 'kind' in p.held && p.held.kind === 'shotgun') {
+      if (this.isHeldShotgun(p.held)) {
         // Shotgun never throws on J; cooldown presses stay on the rope.
       } else if (p.held) this.throwHeld(p);
       else if (p.whipCd <= 0) this.startWhip(p);
@@ -1741,8 +1789,10 @@ export class Engine {
     let ropeJump = false;
     if (p.onRope != null) {
       const rope = this.ropes.find(r => r.id === p.onRope);
-      const heldShotgun = p.held && 'kind' in p.held && p.held.kind === 'shotgun' ? p.held : null;
-      if (rope && heldShotgun && p.whipT <= 0 && pressed.has('KeyJ') && (p.shotgunCd ?? 0) <= 0) {
+      if (p.human && canControl && pressed.has(CONFIG.shop.buyKeyCode)) {
+        this.tryBuyInShop(p);
+      }
+      if (rope && this.isHeldShotgun(p.held) && p.whipT <= 0 && pressed.has('KeyJ') && (p.shotgunCd ?? 0) <= 0) {
         // Shotgun recoil knocks the player off the rope while keeping the shotgun held.
         // Reuse the existing ropeJumping dismount lock and normal shotgun recoil values.
         p.onRope = null;
@@ -1809,6 +1859,10 @@ export class Engine {
       // at the same position that was shown in the player's hands this frame.
       if (p.held) this.positionHeld(p, p.held);
 
+      if (p.human && canControl && pressed.has(CONFIG.shop.buyKeyCode)) {
+        this.tryBuyInShop(p);
+      }
+
       // S + J on ground carries or puts down (including while running); W + J opens a held crate; J alone throws.
       if (action) {
         if (--action.remaining <= 0) {
@@ -1822,8 +1876,7 @@ export class Engine {
         }
       } else if (p.whipT <= 0 && pressed.has('KeyJ')) {
         const heldCrate = p.held && 'kind' in p.held && p.held.kind === 'crate' ? p.held : null;
-        const heldShotgun = p.held && 'kind' in p.held && p.held.kind === 'shotgun' ? p.held : null;
-        if (heldShotgun) {
+        if (this.isHeldShotgun(p.held)) {
           if (p.crouching && p.onGround && keys.has('KeyS')) {
             this.putDown(p);
           } else if ((p.shotgunCd ?? 0) <= 0) {
@@ -2260,6 +2313,35 @@ export class Engine {
       prop.rotation = (prop.rotation ?? 0) +
         (prop.x - previousX) / (CONFIG.bomb.rotationRadiusTiles * TILE);
     }
+    this.updateDie(prop);
+  }
+
+  // Die (kind 'die'): tumbles while moving fast enough and settles on a
+  // resolved face 1-6 once it comes to rest. Runs for thrown props too since
+  // stepProp drives stepProjectile for every non-held prop each fixed step.
+  private startDieRoll(prop: PropState, forcedFace?: number) {
+    prop.dieRolling = true;
+    prop.dieFace = forcedFace ?? 1 + Math.floor(this.dieRandom() * 6);
+    prop.dieSpin = 0;
+  }
+
+  private dieIsRolling(prop: PropState): boolean {
+    return !!prop.dieRolling && !atRest(prop) ||
+      Math.hypot(prop.vx, prop.vy) > DIE_ROLL_MIN_SPEED;
+  }
+
+  private updateDie(prop: PropState) {
+    if (prop.kind !== 'die') return;
+    if (!prop.dieRolling) {
+      if (Math.hypot(prop.vx, prop.vy) > DIE_ROLL_MIN_SPEED) this.startDieRoll(prop);
+      return;
+    }
+    if (atRest(prop)) {
+      prop.dieRolling = false;
+      prop.dieSpin = 0;
+    } else {
+      prop.dieSpin = (prop.dieSpin ?? 0) + 1;
+    }
   }
 
   private stepCorpsePutDown(body: Projectile, dt: number): boolean {
@@ -2329,6 +2411,7 @@ export class Engine {
       if (!cosmetic) {
         this.markDebugFlightImpact(body, 'wall');
         if (this.breakOnTerrain(body, impactVx, state)) return true;
+        if (body.kind === 'die' && Math.abs(impactVx) > DIE_CLATTER_MIN) this.emitSound('dieCollision');
       }
       body.vx = playerStart ? 0 : -body.vx * spec.wallElasticity * spec.elasticity;
     }
@@ -2349,6 +2432,7 @@ export class Engine {
     if (hitCeiling && !cosmetic) this.impactDebug.record(body, 'ceiling');
     if (hitCeiling || (body.onGround && impactVy > 0)) {
       if (!cosmetic && this.breakOnTerrain(body, impactVy, state)) return hitWall;
+      if (!cosmetic && body.kind === 'die' && Math.abs(impactVy) > DIE_CLATTER_MIN) this.emitSound('dieCollision');
       if (!hitCeiling && state) state.hasLanded = true;
       const retention = (hitCeiling ? spec.ceilingElasticity : spec.floorElasticity)
         * spec.elasticity * (spec.weightedBounce ? spec.weight : 1);
@@ -2377,7 +2461,9 @@ export class Engine {
     if ('hp' in body) this.queueBodyHit(body, false, impactVx, impactVy);
     else {
       this.resolveProjectileContacts(body, impactVx, impactVy, state);
-      if (body.alive) this.worldContacts.record(body, impactVx, wasOnGround && body.onGround ? 0 : impactVy, !!state);
+      if (body.alive && body.kind !== 'shopItem') {
+        this.worldContacts.record(body, impactVx, wasOnGround && body.onGround ? 0 : impactVy, !!state);
+      }
     }
     if (atRest(body)) {
       this.thrownEntities.delete(body);
@@ -2387,7 +2473,7 @@ export class Engine {
   }
 
   private breakOnTerrain(body: Projectile, speed: number, state?: ThrownState) {
-    if ('hp' in body || !itemProfile(body.kind).breakOnImpact) return false;
+    if ('hp' in body || body.kind === 'shopItem' || !itemProfile(body.kind).breakOnImpact) return false;
     // Thrown fragile items break even on a soft terrain hit. Loose ones can settle.
     if (!state && Math.abs(speed) <= velocityPx(CARRY.fragileImpactSpeed)) return false;
     this.breakProjectile(body);
@@ -2398,7 +2484,7 @@ export class Engine {
     if (!body.alive) return;
     body.alive = false;
     this.thrownEntities.delete(body);
-    if (!('hp' in body)) {
+    if (!('hp' in body) && body.kind !== 'shopItem') {
       const material = itemProfile(body.kind).world.debris;
       if (material) this.itemDebris.burst(material, body.x + body.w / 2, body.y - body.h / 2);
     }
@@ -2765,7 +2851,7 @@ export class Engine {
     if ('hp' in target) target.blastMotion = undefined;
     const dx = target.x + target.w / 2 - (attacker.x + attacker.w / 2);
     const dir = dx === 0 ? attacker.facing : dx < 0 ? -1 : 1;
-    const override = 'hp' in target ? undefined : itemProfile(target.kind).world.whipImpulse;
+    const override = 'hp' in target || target.kind === 'shopItem' ? undefined : itemProfile(target.kind).world.whipImpulse;
     const speed = velocityPx(override ?? WHIP.impulseTilesPerFrame * projectileProfile(target).weight);
     target.vx = dir * speed;
     target.vy = -speed;
@@ -2843,7 +2929,14 @@ export class Engine {
       if (!this.availableItem(prop) || attacker.whipHits.has(prop.id)) continue;
       if (!overlaps(box, { x: prop.x, y: prop.y - prop.h, w: prop.w, h: prop.h })) continue;
       attacker.whipHits.add(prop.id);
+      // A die already tumbling is forced to 1 or 6; a settled die that the
+      // whip launches simply starts a normal roll on landing.
+      const dieWasRolling = prop.kind === 'die' && this.dieIsRolling(prop);
       if (!itemProfile(prop.kind).breakOnImpact) this.applyWhipImpulse(prop, attacker);
+      if (prop.kind === 'die') {
+        if (dieWasRolling) prop.dieFace = this.dieRandom() < 0.5 ? 1 : 6;
+        else this.startDieRoll(prop);
+      }
       this.respondToHit(prop, attacker);
       if (prop.alive && prop.crateHp !== 0) {
         if (prop.kind === 'bomb' && !this.thrownEntities.has(prop)) {
@@ -2883,13 +2976,13 @@ export class Engine {
     }
   }
 
-  private pickUp(p: PlayerState, pending?: PropState, initialReach?: Rect) {
+  private pickUp(p: PlayerState, pending?: PropState | ShopStockItem, initialReach?: Rect) {
     if (p.stunT > 0) return;
     const prect = { x: p.x, y: p.y - p.h, w: p.w, h: p.h };
     const pcx = p.x + p.w / 2;
     const pcy = p.y - p.h / 2;
-    const candidates: Array<PropState | EnemyState | PlayerState> = [];
-    const consider = (e: PropState | EnemyState | PlayerState, eligible: boolean) => {
+    const candidates: Array<PropState | EnemyState | PlayerState | ShopStockItem> = [];
+    const consider = (e: PropState | EnemyState | PlayerState | ShopStockItem, eligible: boolean) => {
       if (!eligible || (pending && pending !== e) || this.isHeld(e) || this.stunReleases.has(e) || e === p) return;
       // A runner can pass the selected item before frame six. Revalidate
       // that exact item at the original contact or at the player's current box.
@@ -2898,10 +2991,14 @@ export class Engine {
     };
     // Props: pot, crate, rock. Corpses and stunned cavemen can be carried;
     // an awake hostile caveman cannot. The dummy can be carried in any state.
-    for (const prop of this.props) consider(prop, prop.alive && prop.crateHp !== 0);
+    for (const prop of this.props) {
+      consider(prop, prop.alive && prop.crateHp !== 0 &&
+        !(prop.kind === 'die' && this.dieIsRolling(prop)));
+    }
+    for (const item of this.shop.allStockItems()) consider(item, item.alive);
     for (const e of this.enemies) consider(e, !e.alive || e.stunT > 0);
     for (const t of this.players) consider(t, t.kind === 'dummy' || isImpactBody(t));
-    let best: PropState | EnemyState | PlayerState | null = null;
+    let best: PropState | EnemyState | PlayerState | ShopStockItem | null = null;
     let bestD = Infinity;
     for (const e of candidates) {
       const ecx = e.x + e.w / 2;
@@ -2929,12 +3026,13 @@ export class Engine {
     this.activeDebugFlightTraces.delete(best);
     p.held = best;
     this.assignOwner(best, p.id, 'pickup');
-    this.emitSound('hp' in best ? 'pickupBody'
-      : best.kind === 'rock' ? 'pickupRock'
-      : best.kind === 'pot' ? 'pickupPot'
-      : best.kind === 'crate' ? 'pickupCrate'
-      : best.kind === 'shotgun' ? 'pickupShotgun'
-      : best.kind === 'bomb' ? 'pickupBomb' : 'pickupRock');
+    this.emitSound(
+      'hp' in best
+        ? 'pickupBody'
+        : best.kind === 'shopItem'
+          ? (best.itemId === 'shotgun' ? 'pickupShotgun' : 'pickupRock')
+          : PICKUP_SOUND[best.kind],
+    );
     best.vx = 0;
     best.vy = 0;
     if ('facing' in best) best.facing = p.facing;
@@ -3019,6 +3117,7 @@ export class Engine {
       throwerCleared: false,
       hasLanded: false,
     });
+    if (held.kind === 'die') this.startDieRoll(held);
     this.startDebugFlightTrace(held);
     // Players run in ID order before props and enemies. A held player
     // already visited this tick must be free to move on the next tick.
@@ -3157,7 +3256,7 @@ export class Engine {
       }
       this.bounceFriction.delete(e);
       this.transferOwner(e, bomb, 'blast');
-      if (!('hp' in e) && itemProfile(e.kind).world.response === 'container') this.respondToHit(e);
+      if (!('hp' in e) && e.kind !== 'shopItem' && itemProfile(e.kind).world.response === 'container') this.respondToHit(e);
       if ('hp' in e && e.alive) {
         this.blastDamageEntity(e);
         this.applyStun(e, CONFIG.bomb.blastStunFrames * FIXED_DT);
@@ -3515,6 +3614,33 @@ export class Engine {
       if (ceil !== Infinity) {
         p.y = ceil;
         p.vy = 0;
+      }
+    }
+  }
+
+  private isHeldShotgun(held: PlayerState['held']): boolean {
+    if (!held) return false;
+    if ('kind' in held && held.kind === 'shotgun') return true;
+    return 'kind' in held && held.kind === 'shopItem' && held.bought && held.itemId === 'shotgun';
+  }
+
+  private tryBuyInShop(p: PlayerState) {
+    if (!this.shop.isInsideShopZone(p.x + p.w / 2, p.y)) return;
+    const prect: Rect = { x: p.x, y: p.y - p.h, w: p.w, h: p.h };
+    const heldFilter = p.held && 'kind' in p.held && p.held.kind === 'shopItem' ? p.held : null;
+    const target = this.shop.findBuyTarget(prect, heldFilter, item => this.isHeld(item));
+    if (!target) return;
+    const res = this.shop.tryBuyItem(p.id, target);
+    if (res.status === 'not_enough_money') {
+      this.emitSound('shopNope');
+      return;
+    }
+    if (res.status === 'bought') {
+      this.emitSound('shopBuy');
+      if (res.grants) {
+        p.bombCount = Math.min(CONFIG.inventoryCap, p.bombCount + res.grants.bombs);
+        p.ropeCount = Math.min(CONFIG.inventoryCap, p.ropeCount + res.grants.ropes);
+        if (p.held === res.item) p.held = null;
       }
     }
   }

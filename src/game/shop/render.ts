@@ -1,15 +1,17 @@
 // Shop backdrop, wood 9-slice solid tiles, decorative fixtures, idle shopkeeper,
-// and welcome dialogue renderer. Reuses the host renderer's snapped device-pixel
-// edges and drawTileCell helper.
+// stocked carryable items + price tags, and welcome dialogue renderer.
+// Reuses the host renderer's snapped device-pixel edges and drawTileCell helper.
 import { CONFIG } from '../config';
 import { TILE } from '../types';
 import type { ShopSystem } from './shopSystem';
+import type { ShopItemId, ShopStockItem } from './types';
 
 export interface ShopRenderImages {
   floorWood?: HTMLImageElement;
   items: HTMLImageElement;
   shopkeeper?: HTMLImageElement;
   hudText?: HTMLImageElement;
+  shopEntities?: Partial<Record<ShopItemId, HTMLImageElement>>;
 }
 
 export type DrawTileCellFn = (
@@ -23,6 +25,8 @@ export type DrawTileCellFn = (
   dh: number,
   slice?: 'full' | 'topHalf' | 'bottomHalf',
 ) => void;
+
+const ix = (cur: number, prev: number, alpha: number) => prev + (cur - prev) * alpha;
 
 /**
  * Picks the 9-slice / pillar / beam cell from floorstyled_wood.png (10x10 of 128px)
@@ -212,38 +216,125 @@ export function drawShopkeepers(
 }
 
 /**
- * Draws each stocked shop item standing flush on the floor in its slot.
- * Display-only catalog items (no auto-collection, buying, or theft yet).
+ * Draws one ShopStockItem (either resting/falling in the world or held by a
+ * player), using its real sprite from items.png or shopEntities.
+ */
+export function drawShopStockItem(
+  ctx: CanvasRenderingContext2D,
+  images: ShopRenderImages,
+  item: ShopStockItem,
+  alpha: number,
+  held: boolean,
+  visualSizePx?: number,
+) {
+  if (!item.alive) return;
+  const spec = CONFIG.shop.itemSpecs[item.itemId];
+  const cs = CONFIG.itemsCellPx;
+  const size = visualSizePx ?? spec.spriteTiles * TILE;
+  const px = ix(item.x, item.prevX, alpha);
+  const py = ix(item.y, item.prevY, alpha);
+  const cx = px + item.w / 2;
+  // While resting/moving in world, keep opaque bottom flush on hitbox floor py;
+  // while carried, center cleanly on item's held center (same as drawProp).
+  const dy = held
+    ? py - item.h / 2 + spec.centerOffsetY * TILE - size / 2
+    : py - size + spec.bottomPadPx * (size / cs);
+
+  const flip = spec.flipWithFacing && item.facing < 0;
+
+  if (spec.cell) {
+    const sheet = images.items;
+    if (!sheet || sheet.naturalWidth <= 0) return;
+    if (flip) {
+      ctx.save();
+      ctx.translate(cx, dy + size / 2);
+      ctx.scale(-1, 1);
+      ctx.drawImage(sheet, spec.cell[0] * cs, spec.cell[1] * cs, cs, cs, -size / 2, -size / 2, size, size);
+      ctx.restore();
+    } else {
+      ctx.drawImage(sheet, spec.cell[0] * cs, spec.cell[1] * cs, cs, cs, cx - size / 2, dy, size, size);
+    }
+    return;
+  }
+
+  const extra = images.shopEntities?.[item.itemId];
+  if (!extra || extra.naturalWidth <= 0) return;
+  const sw = extra.naturalWidth;
+  const sh = extra.naturalHeight || sw;
+  const entityDy = held
+    ? py - item.h / 2 + spec.centerOffsetY * TILE - size / 2
+    : py - size + spec.bottomPadPx * (size / sh);
+  if (flip) {
+    ctx.save();
+    ctx.translate(cx, entityDy + size / 2);
+    ctx.scale(-1, 1);
+    ctx.drawImage(extra, 0, 0, sw, sh, -size / 2, -size / 2, size, size);
+    ctx.restore();
+  } else {
+    ctx.drawImage(extra, 0, 0, sw, sh, cx - size / 2, entityDy, size, size);
+  }
+}
+
+/**
+ * Draws unheld stocked shop items, and draws price tags on/above all unbought items.
  */
 export function drawShopStock(
   ctx: CanvasRenderingContext2D,
   shop: ShopSystem,
   images: ShopRenderImages,
+  heldSet: ReadonlySet<object>,
+  alpha: number,
 ) {
-  const sheet = images.items;
-  if (!sheet || sheet.naturalWidth <= 0 || shop.rooms.length === 0) return;
-  const cs = CONFIG.itemsCellPx;
+  if (shop.rooms.length === 0) return;
   for (const room of shop.rooms) {
     for (const item of room.stock) {
-      const sprite = CONFIG.shop.itemSprites[item.itemId];
-      const size = sprite.spriteTiles * TILE;
-      const scale = size / cs;
-      const bottomPad = sprite.bottomPadPx * scale;
-      const cx = (item.tx + 0.5) * TILE;
-      const floorY = (item.ty + 1) * TILE;
-      ctx.drawImage(
-        sheet,
-        sprite.cell[0] * cs,
-        sprite.cell[1] * cs,
-        cs,
-        cs,
-        cx - size / 2,
-        floorY - size + bottomPad,
-        size,
-        size,
-      );
+      if (!item.alive || heldSet.has(item)) continue;
+      drawShopStockItem(ctx, images, item, alpha, false);
     }
   }
+}
+
+export function drawShopPriceTags(
+  ctx: CanvasRenderingContext2D,
+  shop: ShopSystem,
+  heldSet: ReadonlySet<object>,
+  alpha: number,
+  camX = -Infinity,
+  camY = -Infinity,
+  viewW = Infinity,
+  viewH = Infinity,
+) {
+  if (shop.rooms.length === 0 || typeof ctx.fillText !== 'function') return;
+  const pt = CONFIG.shop.priceTag;
+  const minX = camX - TILE;
+  const maxX = camX + viewW + TILE;
+  const minY = camY - TILE;
+  const maxY = camY + viewH + TILE;
+  ctx.save();
+  ctx.font = `700 ${pt.fontPx}px "${CONFIG.shop.dialogue.fontFamily}", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = pt.outlinePx;
+  ctx.strokeStyle = pt.outlineColor;
+  ctx.fillStyle = pt.textColor;
+
+  for (const room of shop.rooms) {
+    for (const item of room.stock) {
+      if (!item.alive || item.bought) continue;
+      const cx = ix(item.x, item.prevX, alpha) + item.w / 2;
+      const py = ix(item.y, item.prevY, alpha);
+      if (cx < minX || cx > maxX || py < minY || py > maxY) continue;
+      const isAtFloor = !heldSet.has(item) && item.onGround && item.vx === 0 && item.vy === 0;
+      const tagY = isAtFloor
+        ? py - pt.rowHeightAboveFloorTiles * TILE
+        : py - item.h - pt.heldOffsetPx;
+      const label = `$${item.price.toLocaleString('en-US')}`;
+      if (typeof ctx.strokeText === 'function') ctx.strokeText(label, cx, tagY);
+      ctx.fillText(label, cx, tagY);
+    }
+  }
+  ctx.restore();
 }
 
 /**

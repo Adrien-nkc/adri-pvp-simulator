@@ -2,8 +2,6 @@
 // player ID so future online multiplayer can serialize/sync it independently
 // of input and rendering.
 
-import type { ShopItemId } from './stock';
-
 export type ShopTemplateId = 'shop';
 export type ShopFacing = 'right' | 'left';
 export type ShopType =
@@ -22,6 +20,43 @@ export type ShopMarkerKind =
   | 'wanted_poster'
   | 'shop_sign'
   | 'shop_door';
+
+export type ShopItemId =
+  | 'compass'
+  | 'parachute'
+  | 'paste'
+  | 'ropePile'
+  | 'bombBag'
+  | 'bombBox'
+  | 'present'
+  | 'cape'
+  | 'springShoes'
+  | 'spikeShoes'
+  | 'spectacles'
+  | 'climbingGloves'
+  | 'pitchersMitt'
+  | 'shotgun'
+  | 'freezeRay'
+  | 'crossbow'
+  | 'webGun'
+  | 'machete'
+  | 'boomerang'
+  | 'metalShield'
+  | 'powerpack'
+  | 'jetpack'
+  | 'hoverpack'
+  | 'telepack'
+  | 'teleporter'
+  | 'camera'
+  | 'mattock'
+  | 'skeletonKey'
+  | 'hiredHand'
+  | 'petDog'
+  | 'petCat'
+  | 'petHamster'
+  | 'rockDog'
+  | 'axolotl'
+  | 'turkey';
 
 export interface ShopMarker {
   kind: ShopMarkerKind;
@@ -52,13 +87,34 @@ export interface ShopBounds {
   y1: number;
 }
 
+/**
+ * Carryable stocked item entity (bottom-left world coords matching PropState).
+ * Kept in ShopSystem so engine.props stays isolated for arena/prop tests.
+ */
 export interface ShopStockItem {
+  kind: 'shopItem';
   id: number;
+  roomId: number;
   itemId: ShopItemId;
   price: number;
   tx: number;
   ty: number;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  facing: 1 | -1;
+  onGround: boolean;
+  alive: boolean;
+  ownerId: number | null;
+  lastOwnerId: number | null;
   isShopItem: true;
+  bought: boolean;
+  buyerId: number | null;
 }
 
 export interface ShopPlayerState {

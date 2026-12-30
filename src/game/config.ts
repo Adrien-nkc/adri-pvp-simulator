@@ -402,12 +402,14 @@ export const CONFIG = {
     heartCell: [0, 192, 64, 256] as const, // hud_heart chunk (0,6)-(2,8)
     bombCell: [128, 64, 192, 128] as const, // hud_bomb chunk (4,2)-(6,4)
     ropeCell: [192, 64, 256, 128] as const, // hud_rope chunk (6,2)-(8,4)
+    dollarCell: [256, 64, 320, 128] as const, // hud_dollar chunk (8,2)-(10,4)
     heartBox: [0, 0, 62, 54] as const,
     healthText: { x: 50, y: 30, h: 26 } as const,
     bombBox: [100, 16, 35, 38] as const,
     bombText: { x: 128, y: 37, h: 17 } as const,
     ropeBox: [155, 18, 48, 36] as const,
     ropeText: { x: 200, y: 37, h: 17 } as const,
+    money: { iconSize: 34, gap: 6, textH: 22 } as const, // provisional top-right layout
     iconAlpha: 0.85,
     textColor: "#d6d6d6",
     outlineColor: "#222222",
@@ -439,6 +441,21 @@ export const CONFIG = {
     pickupBomb: "/sounds/pick_up_bomb.wav",
     pickupBody: "/sounds/pick_up_body.wav",
     pickupShotgun: "/sounds/pick_up_shotgun.wav",
+    pickupSkull: "/sounds/pick_up_skull.wav",
+    pickupIdol: "/sounds/pick_up_idol.wav",
+    pickupKey: "/sounds/pick_up_key.wav",
+    pickupChest: "/sounds/pick_up_chest.wav",
+    pickupPresent: "/sounds/pick_up_present.wav",
+    pickupEggplant: "/sounds/pick_up_eggplant.wav",
+    pickupDie: "/sounds/pick_up_dice.wav",
+    pickupUshabti: "/sounds/ushabti_gold.wav", // provisional: no pick_up_ushabti exists
+    dieCollision: [
+      "/sounds/collision_dice_01.wav",
+      "/sounds/collision_dice_02.wav",
+      "/sounds/collision_dice_03.wav",
+      "/sounds/collision_dice_04.wav",
+      "/sounds/collision_dice_05.wav",
+    ],
     shotgunFire: [
       "/sounds/shotgun_fire01.wav",
       "/sounds/shotgun_fire02.wav",
@@ -456,6 +473,8 @@ export const CONFIG = {
     ],
     pickupSting: "/sounds/item_get_sting.wav",
     shopEnter: "/sounds/store/shop_enter.wav",
+    shopBuy: "/sounds/store/shop_buy.wav",
+    shopNope: "/sounds/store/shop_nope.wav",
     dropItem: "/sounds/imp_drop.wav",
     ropeGrab: "/sounds/climb_ladder07.wav",
     ropeThrow: [
@@ -603,6 +622,21 @@ export const CONFIG = {
       holdY: 0.0,
       holdYCrouch: 0.0,
     },
+  },
+
+  // 6-sided die (ENT_TYPE_ITEM_DIE). Settled faces are items.png row
+  // `faceRow`, columns faceFirstCol..faceFirstCol+5 (faces 1-6 verified by pip
+  // count). The roll animation is the real S2 tumble strip (anim key 22).
+  die: {
+    // Enter rolling only above this speed (~288 px/s): gentle put-downs and
+    // short drops stay under it, throws/whips go well over it.
+    rollMinSpeedTilesPerFrame: 0.15,
+    faceRow: 15,
+    faceFirstCol: 5, // face N -> cell column faceFirstCol + N - 1
+    rollSheetUrl: "/textures/extracted/ITEM/item_die__a22.png",
+    rollCellPx: 128,
+    rollFrames: 6,
+    rollIntervalTicks: 3, // S2 animation interval for key 22
   },
   actorCenterAboveFeetTiles,
 
@@ -917,14 +951,27 @@ export const CONFIG = {
     ledgeFlingTime: 0.15, // sec fling horizontal impulse holds before normal air control
   },
 
-  // Shop subsystem (Phase 1: room, tiles, backdrop, decorations, zone bounds).
-  // Every value marked "provisional" is an unmeasured design choice pending later phases.
+  // Shop subsystem. Every value marked "provisional" is an unmeasured design
+  // choice or unverified price retained pending confirmation.
   shop: {
     enabled: true, // provisional: mount one .shop room in the playground
+    spawnChance: 1, // provisional: probability (0..1) that a shop appears in the level
+    startingMoney: 20000, // provisional: per-player starting money for testing
+    buyKeyCode: "Semicolon", // Use Door/Buy key ";"
     template: "shop" as const, // generic.lvl:62-72 (.shop, 10x8)
     facing: "left" as const, // provisional: mirrored so entrance opens toward the playground at x=63
     originX: 63, // provisional: leaves x=0..62 untouched; col 72 touches bedrock col 73
     originY: 25, // aligns template row 7 (:::::::::1) with groundTopRow (32)
+    // Measured shop type weights (500 warped second levels; total = 207).
+    typeWeights: {
+      hired_hand: 40,
+      clothing: 32,
+      weapon: 30,
+      general: 29,
+      specialty: 29,
+      dice: 29,
+      pets: 18,
+    },
     woodSheetUrl: "/textures/store/floorstyled_wood.png", // 10x10 of 128px (floorstyled_sheet.rs:166-177)
     woodCellPx: 128,
     woodInteriorBgCell: [0, 8] as const, // provisional: dark interior wood rafter cell
@@ -944,21 +991,91 @@ export const CONFIG = {
       clothing: [7, 9] as const, // frame 97 (hanger)
       hired_hand: [8, 9] as const, // frame 98 (fist)
     },
-    // Existing shop item prices from docs/SHOP_RESEARCH.md (base + levelsCompleted * perLevel).
+    // Prices (all marked provisional; docs/SHOP_RESEARCH.md values where documented,
+    // and provisional $4,500 + $500/level for items missing from research).
     itemPrices: {
-      ropePile: { base: 2250, perLevel: 250 },
-      bombBag: { base: 2250, perLevel: 250 },
-      bombBox: { base: 2250, perLevel: 250 },
-      shotgun: { base: 13500, perLevel: 1500 },
-      present: { base: 8000, perLevel: 800 },
+      compass: { base: 4500, perLevel: 500 }, // provisional
+      parachute: { base: 900, perLevel: 100 }, // provisional
+      paste: { base: 4500, perLevel: 500 }, // provisional
+      ropePile: { base: 2250, perLevel: 250 }, // provisional
+      bombBag: { base: 2250, perLevel: 250 }, // provisional
+      bombBox: { base: 2250, perLevel: 250 }, // provisional
+      present: { base: 8000, perLevel: 800 }, // provisional
+      cape: { base: 10800, perLevel: 1200 }, // provisional
+      springShoes: { base: 4500, perLevel: 500 }, // provisional
+      spikeShoes: { base: 4500, perLevel: 500 }, // provisional
+      spectacles: { base: 2700, perLevel: 300 }, // provisional
+      climbingGloves: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      pitchersMitt: { base: 4500, perLevel: 500 }, // provisional
+      shotgun: { base: 13500, perLevel: 1500 }, // provisional
+      freezeRay: { base: 9000, perLevel: 1000 }, // provisional
+      crossbow: { base: 7200, perLevel: 800 }, // provisional
+      webGun: { base: 1800, perLevel: 200 }, // provisional
+      machete: { base: 2700, perLevel: 300 }, // provisional
+      boomerang: { base: 2700, perLevel: 300 }, // provisional
+      metalShield: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      powerpack: { base: 16000, perLevel: 1600 }, // provisional
+      jetpack: { base: 18000, perLevel: 2000 }, // provisional
+      hoverpack: { base: 10800, perLevel: 1200 }, // provisional
+      telepack: { base: 10800, perLevel: 1200 }, // provisional
+      teleporter: { base: 9000, perLevel: 1000 }, // provisional
+      camera: { base: 4500, perLevel: 500 }, // provisional
+      mattock: { base: 7200, perLevel: 800 }, // provisional
+      skeletonKey: { base: 2700, perLevel: 300 }, // provisional
+      hiredHand: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      petDog: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      petCat: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      petHamster: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      rockDog: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      axolotl: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
+      turkey: { base: 4500, perLevel: 500 }, // provisional (unverified in SHOP_RESEARCH)
     },
-    // Existing shop item sprites on public/textures/items/items.png (measured bottomPadPx).
-    itemSprites: {
-      bombBag: { cell: [0, 2] as const, spriteTiles: 1.0, bottomPadPx: 20, name: "Bomb Bag" },
-      ropePile: { cell: [0, 6] as const, spriteTiles: 1.0, bottomPadPx: 28, name: "Rope Pile" },
-      bombBox: { cell: [1, 2] as const, spriteTiles: 1.25, bottomPadPx: 22, name: "Bomb Box" },
-      shotgun: { cell: [0, 3] as const, spriteTiles: 1.25, bottomPadPx: 41, name: "Shotgun" },
-      present: { cell: [13, 15] as const, spriteTiles: 1.0, bottomPadPx: 11, name: "Present" },
+    // Real sprite coordinates & collision metrics (from entities.json, crate.loot,
+    // and itemMetrics). Held offsets for shop-only items are provisional.
+    itemSpecs: {
+      compass: { name: "Compass", cell: [3, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 19, halfW: 0.25, halfH: 0.25, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      parachute: { name: "Parachute", cell: [11, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 19, halfW: 0.25, halfH: 0.25, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      paste: { name: "Paste", cell: [2, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 20, halfW: 0.25, halfH: 0.25, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      ropePile: { name: "Rope Pile", cell: [0, 6] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 28, halfW: 0.20, halfH: 0.28, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: { bombs: 0, ropes: 3 } },
+      bombBag: { name: "Bomb Bag", cell: [0, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 20, halfW: 0.20, halfH: 0.28, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: { bombs: 3, ropes: 0 } },
+      bombBox: { name: "Bomb Box", cell: [1, 2] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 22, halfW: 0.39, halfH: 0.39, centerOffsetY: 0, holdX: 0.40, holdY: -0.05, holdYCrouch: -0.109, weight: 0.75, flipWithFacing: false, grants: { bombs: 12, ropes: 0 } },
+      present: { name: "Present", cell: [13, 15] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 11, halfW: 0.30, halfH: 0.35, centerOffsetY: -0.05, holdX: 0.40, holdY: -0.05, holdYCrouch: -0.109, weight: 0.75, flipWithFacing: false, grants: null },
+      cape: { name: "Cape", cell: [8, 2] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 19, halfW: 0.30, halfH: 0.35, centerOffsetY: -0.03, holdX: 0.35, holdY: -0.10, holdYCrouch: -0.20, weight: 0.75, flipWithFacing: false, grants: null },
+      springShoes: { name: "Spring Shoes", cell: [7, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 21, halfW: 0.25, halfH: 0.25, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      spikeShoes: { name: "Spike Shoes", cell: [6, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 20, halfW: 0.25, halfH: 0.25, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      spectacles: { name: "Spectacles", cell: [10, 3] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 43, halfW: 0.25, halfH: 0.20, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      climbingGloves: { name: "Climbing Gloves", cell: [4, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 18, halfW: 0.25, halfH: 0.25, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      pitchersMitt: { name: "Pitcher's Mitt", cell: [5, 2] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 21, halfW: 0.25, halfH: 0.25, centerOffsetY: 0, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      shotgun: { name: "Shotgun", cell: [0, 3] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 41, halfW: 0.40, halfH: 0.18, centerOffsetY: -0.01, holdX: 0.35, holdY: -0.25, holdYCrouch: -0.359, weight: 1.0, flipWithFacing: true, grants: null },
+      freezeRay: { name: "Freeze Ray", cell: [2, 3] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 35, halfW: 0.30, halfH: 0.24, centerOffsetY: 0, holdX: 0.35, holdY: -0.22, holdYCrouch: -0.32, weight: 1.0, flipWithFacing: true, grants: null },
+      crossbow: { name: "Crossbow", cell: [0, 4] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 27, halfW: 0.20, halfH: 0.30, centerOffsetY: 0, holdX: 0.35, holdY: -0.22, holdYCrouch: -0.32, weight: 1.0, flipWithFacing: true, grants: null },
+      webGun: { name: "Webgun", cell: [1, 3] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 37, halfW: 0.30, halfH: 0.24, centerOffsetY: 0, holdX: 0.35, holdY: -0.22, holdYCrouch: -0.32, weight: 1.0, flipWithFacing: true, grants: null },
+      machete: { name: "Machete", cell: [0, 7] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 46, halfW: 0.45, halfH: 0.255, centerOffsetY: 0.095, holdX: 0.35, holdY: -0.20, holdYCrouch: -0.30, weight: 0.75, flipWithFacing: true, grants: null },
+      boomerang: { name: "Boomerang", cell: [7, 3] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 43, halfW: 0.25, halfH: 0.225, centerOffsetY: 0.025, holdX: 0.35, holdY: -0.20, holdYCrouch: -0.30, weight: 0.75, flipWithFacing: true, grants: null },
+      metalShield: { name: "Metal Shield", cell: [6, 13] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 11, halfW: 0.30, halfH: 0.39, centerOffsetY: -0.01, holdX: 0.35, holdY: -0.10, holdYCrouch: -0.20, weight: 1.0, flipWithFacing: true, grants: null },
+      powerpack: { name: "Powerpack", cell: [7, 11] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 23, halfW: 0.30, halfH: 0.3875, centerOffsetY: 0.0125, holdX: 0.35, holdY: -0.10, holdYCrouch: -0.20, weight: 0.75, flipWithFacing: false, grants: null },
+      jetpack: { name: "Jetpack", cell: [9, 2] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 21, halfW: 0.30, halfH: 0.40, centerOffsetY: 0, holdX: 0.35, holdY: -0.10, holdYCrouch: -0.20, weight: 0.75, flipWithFacing: false, grants: null },
+      hoverpack: { name: "Hoverpack", cell: [4, 9] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 21, halfW: 0.30, halfH: 0.40, centerOffsetY: 0, holdX: 0.35, holdY: -0.10, holdYCrouch: -0.20, weight: 0.75, flipWithFacing: false, grants: null },
+      telepack: { name: "Telepack", cell: [7, 4] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 8, halfW: 0.30, halfH: 0.40, centerOffsetY: 0, holdX: 0.35, holdY: -0.10, holdYCrouch: -0.20, weight: 0.75, flipWithFacing: false, grants: null },
+      teleporter: { name: "Teleporter", cell: [6, 3] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 24, halfW: 0.20, halfH: 0.38, centerOffsetY: 0.02, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: false, grants: null },
+      camera: { name: "Camera", cell: [10, 4] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 30, halfW: 0.35, halfH: 0.335, centerOffsetY: 0.015, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: true, grants: null },
+      mattock: { name: "Mattock", cell: [0, 8] as const, spriteUrl: null, spriteTiles: 1.25, bottomPadPx: 20, halfW: 0.30, halfH: 0.325, centerOffsetY: -0.025, holdX: 0.35, holdY: -0.15, holdYCrouch: -0.25, weight: 0.75, flipWithFacing: true, grants: null },
+      skeletonKey: { name: "Skeleton Key", cell: [2, 13] as const, spriteUrl: null, spriteTiles: 1.0, bottomPadPx: 37, halfW: 0.30, halfH: 0.20, centerOffsetY: 0, holdX: 0.30, holdY: -0.25, holdYCrouch: -0.349, weight: 0.75, flipWithFacing: true, grants: null },
+      hiredHand: { name: "Hired Hand", cell: null, spriteUrl: "/textures/extracted/CHAR/char_hiredhand__a0.png", spriteTiles: 1.25, bottomPadPx: 6, halfW: 0.28, halfH: 0.35, centerOffsetY: -0.20, holdX: 0.25, holdY: 0.0, holdYCrouch: 0.0, weight: 1.0, flipWithFacing: true, grants: null },
+      petDog: { name: "Monty", cell: null, spriteUrl: "/textures/extracted/MONS/mons_pet_dog__a0.png", spriteTiles: 1.25, bottomPadPx: 13, halfW: 0.40, halfH: 0.36, centerOffsetY: -0.11, holdX: 0.30, holdY: -0.05, holdYCrouch: -0.10, weight: 0.75, flipWithFacing: true, grants: null },
+      petCat: { name: "Percy", cell: null, spriteUrl: "/textures/extracted/MONS/mons_pet_cat__a0.png", spriteTiles: 1.25, bottomPadPx: 13, halfW: 0.40, halfH: 0.36, centerOffsetY: -0.11, holdX: 0.30, holdY: -0.05, holdYCrouch: -0.10, weight: 0.75, flipWithFacing: true, grants: null },
+      petHamster: { name: "Poochi", cell: null, spriteUrl: "/textures/extracted/MONS/mons_pet_hamster__a0.png", spriteTiles: 1.25, bottomPadPx: 13, halfW: 0.40, halfH: 0.36, centerOffsetY: -0.11, holdX: 0.30, holdY: -0.05, holdYCrouch: -0.10, weight: 0.75, flipWithFacing: true, grants: null },
+      rockDog: { name: "Rock Dog", cell: null, spriteUrl: "/textures/extracted/MOUNT/mount_rockdog__a0.png", spriteTiles: 1.25, bottomPadPx: 2, halfW: 0.30, halfH: 0.55, centerOffsetY: -0.03, holdX: 0.30, holdY: -0.05, holdYCrouch: -0.10, weight: 0.75, flipWithFacing: true, grants: null },
+      axolotl: { name: "Axolotl", cell: null, spriteUrl: "/textures/extracted/MOUNT/mount_axolotl__a0.png", spriteTiles: 1.25, bottomPadPx: 4, halfW: 0.30, halfH: 0.55, centerOffsetY: -0.03, holdX: 0.30, holdY: -0.05, holdYCrouch: -0.10, weight: 0.75, flipWithFacing: true, grants: null },
+      turkey: { name: "Turkey", cell: null, spriteUrl: "/textures/extracted/MOUNT/mount_turkey__a0.png", spriteTiles: 1.25, bottomPadPx: 1, halfW: 0.30, halfH: 0.55, centerOffsetY: -0.03, holdX: 0.30, holdY: -0.05, holdYCrouch: -0.10, weight: 0.75, flipWithFacing: true, grants: null },
+    },
+    priceTag: {
+      rowHeightAboveFloorTiles: 0.96, // provisional: hover cleanly above sitting items
+      heldOffsetPx: 6, // provisional: gap above carried item top
+      fontPx: 14,
+      textColor: "#ffd84d",
+      outlineColor: "#1b1208",
+      outlinePx: 3,
     },
     // Provisional display offsets from the '$' shopkeeper tile toward the entrance
     // (mirrored room with '$' at x=70 places items at x=69, 68, 67, 66; x=69 is 'S').
@@ -967,7 +1084,7 @@ export const CONFIG = {
     woodWantedPosterTiles: 2,
     lampItemCell: [1, 10] as const, // ENT_TYPE_ITEM_LAMP in items.png (entities.json:22266-22290)
     levelsCompleted: 0, // provisional: default for price formula in later phases
-    shopType: "general" as const, // provisional: default display type for the playground shop
+    shopType: "general" as const, // fallback if shopType explicitly requested
     // Idle shopkeeper sprite (visual only; no AI/movement/combat/collision).
     // shopkeeper.png cell [0,0] is pixel-identical to monstersbasic01.png cell [0,6].
     shopkeeperSheetUrl: "/textures/store/shopkeeper.png",
@@ -1015,3 +1132,15 @@ export const CONFIG = {
     },
   },
 } as const;
+
+export function shopItemMotion(itemId: keyof typeof CONFIG.shop.itemSpecs) {
+  return {
+    ...projectileMotion,
+    weight: CONFIG.shop.itemSpecs[itemId].weight,
+    friction: 0.04,
+    elasticity: 1,
+    breakOnImpact: false,
+    world: worldContact('durable'),
+    impact: { ...standardImpact },
+  };
+}
